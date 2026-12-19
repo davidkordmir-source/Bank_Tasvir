@@ -1,0 +1,232 @@
+import csv
+import io
+import json
+import mimetypes
+import os
+import sqlite3
+import subprocess
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
+
+from rasterio.errors import RasterioError
+
+from . import catalog
+from .geo import DATA, Atlas, Previews
+from .scan import Scanner
+
+WEB = Path(__file__).parent / "web"
+ASSETS = {"map.json", "bmng.jpg", "shadedrelief.jpg", "examples.png"}
+EXPORT_FIELDS = ["name", "path", "country", "region", "lon", "lat", "west", "south", "east",
+              "north", "crs", "resolution", "width", "height", "bands", "size", "date",
+              "favorite", "manual", "error"]
+
+
+def geometry(row):
+    if row["lon"] is None:
+        return None
+    if row["manual"]:
+        return {"type": "Point", "coordinates": [row["lon"], row["lat"]]}
+    w, s, e, n = row["west"], row["south"], row["east"], row["north"]
+
+    def polygon(left, right):
+        return [[[left, s], [right, s], [right, n], [left, n], [left, s]]]
+
+    if w > e:
+        return {"type": "MultiPolygon", "coordinates": [polygon(w, 180), polygon(-180, e)]}
+    return {"type": "Polygon", "coordinates": polygon(w, e)}
+
+
+def choose_directory():
+    if os.name != "nt":
+        raise ValueError("در این سیستم مسیر کامل پوشه را وارد کنید.")
+    # Use the Windows shell rather than sending files through a browser upload.
+    import ctypes as ct
+    from ctypes import wintypes as wt
+
+    class BrowseInfo(ct.Structure):
+        _fields_ = [
+            ("owner", wt.HWND), ("root", ct.c_void_p), ("display", wt.LPWSTR),
+            ("title", wt.LPCWSTR), ("flags", wt.UINT), ("callback", ct.c_void_p),
+            ("param", wt.LPARAM), ("image", ct.c_int),
+        ]
+
+    shell = ct.windll.shell32
+    shell.SHBrowseForFolderW.restype = ct.c_void_p
+    shell.SHGetPathFromIDListW.argtypes = [ct.c_void_p, wt.LPWSTR]
+    ole = ct.windll.ole32
+    ole.CoTaskMemFree.argtypes = [ct.c_void_p]
+    ole.OleInitialize(None)
+    try:
+        display = ct.create_unicode_buffer(260)
+        info = BrowseInfo(None, None, ct.cast(display, wt.LPWSTR), "پوشه تصاویر را انتخاب کنید", 0x51)
+        item = shell.SHBrowseForFolderW(ct.byref(info))
+        if not item:
+            return ""
+        try:
+            path = ct.create_unicode_buffer(260)
+            if not shell.SHGetPathFromIDListW(item, path):
+                raise ValueError("مسیر کامل را به‌صورت دستی وارد کنید.")
+            return path.value
+        finally:
+            ole.CoTaskMemFree(item)
+    finally:
+        ole.OleUninitialize()
+
+
+def get_image(db, image_id):
+    row = db.execute("SELECT * FROM images WHERE id=?", (image_id,)).fetchone()
+    if not row:
+        raise ValueError("تصویر در فهرست یافت نشد.")
+    return dict(row)
+
+
+class LocalServer(ThreadingHTTPServer):
+    request_queue_size = 64
+
+    def __init__(self, directory, port):
+        self.database = directory / "catalog.sqlite"
+        self.atlas = Atlas()
+        catalog.initialize(self.database, self.atlas)
+        self.previews = Previews(directory)
+        self.scanner = Scanner(self.database, self.atlas)
+        super().__init__(("127.0.0.1", port), Handler)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send(self, body, mime, status=200, cache=False):
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "private, max-age=86400" if cache else "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; "
+                         "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def json(self, data, status=200):
+        self.send(json.dumps(data, ensure_ascii=False, allow_nan=False).encode(), "application/json", status)
+
+    def do_GET(self):
+        try:
+            self.dispatch()
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except (ValueError, KeyError, TypeError, OverflowError) as exc:
+            self.json({"error": str(exc)}, 400)
+        except (OSError, sqlite3.Error, RasterioError) as exc:
+            self.json({"error": str(exc)}, 500)
+
+    do_POST = do_GET
+
+    def dispatch(self):
+        parsed = urlsplit(self.path)
+        path, params = parsed.path, dict(parse_qsl(parsed.query))
+        port = self.server.server_port
+        if self.headers.get("Host") not in {f"127.0.0.1:{port}", f"localhost:{port}"}:
+            return self.send_error(403)
+        if self.command == "POST":
+            length = int(self.headers.get("Content-Length", 0))
+            if self.headers.get("X-Bank-Tasvir") != "1" or not 1 <= length <= 65536:
+                return self.send_error(403)
+            return self.json(self.modify(path, json.loads(self.rfile.read(length))))
+
+        if path == "/api/status":
+            return self.json({**self.server.scanner.snapshot(), "windows": os.name == "nt"})
+        if path.startswith("/api/"):
+            with catalog.connection(self.server.database) as db:
+                if path == "/api/summary":
+                    return self.json(catalog.summary(db, params.get("demo") == "1"))
+                if path == "/api/images":
+                    return self.json(catalog.results(db, params))
+                if path == "/api/map":
+                    return self.json(catalog.markers(db, params))
+                if path == "/api/export":
+                    return self.export(db, params)
+                if path in {"/api/item", "/api/preview"}:
+                    row = get_image(db, params["id"])
+                    if path == "/api/item":
+                        return self.json(row)
+                    if row["sample"] is not None:
+                        return self.send_error(404)
+                    jpeg = self.server.previews.get(row, params.get("large") == "1")
+                    return self.send(jpeg, "image/jpeg")
+            return self.send_error(404)
+
+        if path == "/favicon.ico":
+            return self.send(b"", "image/x-icon", status=204, cache=True)
+        if path.removeprefix("/data/") in ASSETS:
+            file = DATA / path.split("/")[-1]
+        else:
+            file = (WEB / (path.lstrip("/") or "index.html")).resolve()
+            if not file.is_relative_to(WEB.resolve()):
+                return self.send_error(403)
+        if not file.is_file():
+            return self.send_error(404)
+        mime = {".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2"}.get(file.suffix)
+        self.send(file.read_bytes(), mime or mimetypes.guess_type(file)[0] or "application/octet-stream",
+                  cache=file.suffix != ".html")
+
+    def modify(self, path, body):
+        scanner = self.server.scanner
+        if path == "/api/choose":
+            return {"path": choose_directory()}
+        if path == "/api/scan":
+            scanner.start(body["path"].strip().strip('"'))
+            return scanner.snapshot()
+        if path == "/api/cancel":
+            scanner.stop.set()
+            return scanner.snapshot()
+        with catalog.connection(self.server.database) as db:
+            image_id = int(body["id"])
+            row = get_image(db, image_id)
+            if path == "/api/favorite":
+                db.execute("UPDATE images SET favorite=? WHERE id=?", (int(bool(body["favorite"])), image_id))
+            elif path == "/api/location":
+                catalog.set_location(db, self.server.atlas, image_id, float(body["lon"]), float(body["lat"]))
+            elif path == "/api/reveal" and os.name == "nt" and row["root_id"]:
+                if not Path(row["path"]).is_file():
+                    raise ValueError("فایل اصلی در دسترس نیست.")
+                subprocess.Popen([str(Path(os.environ["SystemRoot"]) / "explorer.exe"), "/select,", row["path"]])
+            else:
+                raise ValueError("عملیات نامعتبر است.")
+            return get_image(db, image_id)
+
+    def export(self, db, params):
+        where, values = catalog.criteria(params)
+        rows = db.execute(f"SELECT {','.join(EXPORT_FIELDS)} FROM images WHERE {where}", values)
+        spatial = params.get("format") == "geojson"
+        suffix = "geojson" if spatial else "csv"
+        self.send_response(200)
+        self.send_header("Content-Type", "application/geo+json" if spatial else "text/csv; charset=utf-8")
+        self.send_header("Content-Disposition", f'attachment; filename="BankTasvir.{suffix}"')
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        if spatial:
+            buffer.write('{"type":"FeatureCollection","features":[')
+        else:
+            buffer.write("\ufeff")
+            writer.writerow(EXPORT_FIELDS)
+        for i, row in enumerate(rows):
+            if spatial:
+                if i:
+                    buffer.write(",")
+                json.dump({"type": "Feature", "geometry": geometry(row), "properties": dict(row)},
+                          buffer, ensure_ascii=False, allow_nan=False)
+            else:
+                writer.writerow("'" + v if isinstance(v, str) and v.lstrip().startswith(("=", "+", "-", "@"))
+                                else v for v in row)
+            if buffer.tell() > 65536:
+                self.wfile.write(buffer.getvalue().encode())
+                buffer.seek(0)
+                buffer.truncate()
+        if spatial:
+            buffer.write("]}")
+        self.wfile.write(buffer.getvalue().encode())

@@ -1,0 +1,315 @@
+import {useEffect, useMemo, useRef, useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import {
+  ArrowDownToLine, ArrowDownWideNarrow, ChevronDown, ChevronLeft, ChevronRight, CircleHelp,
+  Database, FolderPlus, Globe2, HardDrive, Images, LayoutGrid, List, MapPin, MapPinOff,
+  Menu, PanelRightClose, Plus, RefreshCw, Search, SlidersHorizontal, Star, X,
+} from 'lucide-react';
+import {AtlasMap} from './Map';
+import {DetailDialog, Favorite, FilterDialog, Help, ImportDialog, Preview} from './Dialogs';
+import {api, Bounds, Country, faDate, Filters, groupCountries, initial, normalizeNumbers, num, Photo, Results, Scan, size, sorts, Summary, views} from './model';
+import '@fontsource-variable/vazirmatn';
+import './style.css';
+
+const flags = import.meta.glob('../../node_modules/flag-icons/flags/4x3/*.svg', {eager:true, import:'default', query:'?url'});
+
+function CountryTree({countries, filters, choose}: {countries: Country[]; filters: Filters; choose: (patch: Partial<Filters>) => void}) {
+  const [expanded, setExpanded] = useState('');
+  return <div className="country-tree">
+    {countries.map(country => {
+      const current = country.name === filters.country;
+      const isOpen = expanded === country.name;
+      const flag = flags['../../node_modules/flag-icons/flags/4x3/' + country.iso + '.svg'] as string;
+      return <div className="country" key={country.name}>
+        <button className={current ? 'active' : ''} onClick={() => {
+          setExpanded(isOpen && current ? '' : country.name);
+          choose({country:country.name, region:'', view:'all'});
+        }} aria-expanded={isOpen}>
+          {flag ? <img className="flag" alt="" src={flag}/> : <Globe2 size={17}/>}
+          <span>{country.name}</span><small>{num(country.count)}</small>
+          {isOpen ? <ChevronDown size={14}/> : <ChevronLeft size={14}/>}
+        </button>
+        {isOpen && <div className="subregions">{country.regions.map(r =>
+          <button key={r.region} className={current && filters.region === r.region ? 'active' : ''}
+            onClick={() => choose({country: country.name, region:r.region, view:'all'})}>
+            <span>{r.region || country.name}</span><small>{num(r.count)}</small>
+          </button>)}</div>}
+      </div>;
+    })}
+    {!countries.length && <p className="hint">کشورها پس از ثبت تصاویر دارای مختصات اینجا نمایش داده می‌شوند.</p>}
+  </div>;
+}
+
+function App() {
+  const [summary, setSummary] = useState<Summary>();
+  const [result, setResult] = useState<Results>();
+  const [scan, setScan] = useState<Scan>();
+  const [demo, setDemo] = useState<boolean>();
+  const [filters, setFilters] = useState(initial);
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [sort, setSort] = useState<keyof typeof sorts>('recent');
+  const [revision, setRevision] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const [hiddenMap, setHiddenMap] = useState(false);
+  const [mobileMenu, setMobileMenu] = useState(false);
+  const [list, setList] = useState(false);
+  const [dialog, setDialog] = useState<'import'|'filter'|'help'|''>('');
+  const [detail, setDetail] = useState<Photo | null>(null);
+  const [focus, setFocus] = useState<Photo | null>(null);
+  const [destination, setDestination] = useState<Bounds | null>(null);
+  const [pickFor, setPickFor] = useState<Photo | null>(null);
+  const [point, setPoint] = useState<[number,number]>();
+  const [exportOpen, setExportOpen] = useState(false);
+  const [notice, setNotice] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  const gallery = useRef<HTMLDivElement>(null);
+  const refresh = () => setRevision(value => value+1);
+  const countries = useMemo(() => groupCountries(summary), [summary]);
+  const query = new URLSearchParams({...filters, demo:demo ? '1' : '0', revision:String(revision)}).toString();
+  const running = scan?.phase === 'running';
+
+  function update(patch: Partial<Filters>) {
+    setFilters(current => ({...current, ...patch}));
+    setPage(1);
+    setFocus(null);
+    if (patch.q !== undefined) setSearch(patch.q);
+    if (patch.bbox) setExpanded(false);
+    if (patch.country !== undefined) {
+      const areas = summary?.regions.filter(r => r.country === patch.country &&
+        (!patch.region || r.region === patch.region)) ?? [];
+      setDestination(areas.length ? [
+        Math.min(...areas.map(r => r.w)), Math.min(...areas.map(r => r.s)),
+        Math.max(...areas.map(r => r.e)), Math.max(...areas.map(r => r.n)),
+      ] : null);
+    }
+  }
+  function changeArchive(value: boolean) {
+    localStorage.setItem('bank-archive', value ? 'demo' : 'local');
+    setDemo(value);
+    setSort('recent');
+    update(initial);
+    setMobileMenu(false);
+    setResult(undefined);
+    setExpanded(false);
+    setHiddenMap(false);
+    refresh();
+  }
+  function showError(e: Error) {
+    if (e.name !== 'AbortError') setNotice(e.message);
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const settings = {signal: controller.signal};
+    Promise.all([api<Summary>('summary', undefined, settings.signal),api<Scan>('status', undefined, settings.signal)])
+      .then(([stats,status]) => {
+        const mode = localStorage.getItem('bank-archive');
+        setDemo(mode ? mode === 'demo' : stats.roots.length === 0);
+        setScan(status);
+      }).catch(showError);
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setMobileMenu(false); setExpanded(false); }
+      if (e.key === '/' && !document.querySelector('dialog') && document.activeElement !== input.current) {
+        e.preventDefault();
+        input.current?.focus();
+      }
+    };
+    document.addEventListener('keydown', key);
+    return () => {controller.abort(); document.removeEventListener('keydown', key);};
+  }, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(''), 6500);
+    return () => clearTimeout(id);
+  }, [notice]);
+
+  useEffect(() => {
+    const id = setTimeout(() => {
+      const q = normalizeNumbers(search.trim());
+      setFilters(f => f.q === q ? f : {...f, q});
+      setPage(1);
+    }, 280);
+    return () => clearTimeout(id);
+  }, [search]);
+
+  useEffect(() => {
+    if (demo === undefined) return;
+    const controller = new AbortController();
+    api<Summary>('summary?demo=' + Number(demo), undefined, controller.signal).then(setSummary).catch(showError);
+    return () => controller.abort();
+  }, [demo,revision]);
+
+  useEffect(() => {
+    if (demo === undefined) return;
+    const controller = new AbortController();
+    api<Results>('images?' + query + '&page=' + page + '&sort=' + sort, undefined, controller.signal)
+      .then(setResult).catch(showError);
+    return () => controller.abort();
+  }, [demo,query,page,sort]);
+
+  useEffect(() => {gallery.current?.scrollTo(0,0);}, [filters,page,sort,demo]);
+  useEffect(() => {
+    if (!running) return;
+    let active = true;
+    let tick = 0;
+    const timer = setInterval(async () => {
+      try {
+        const state = await api<Scan>('status');
+        if (!active) return;
+        setScan(state);
+        if (state.phase !== 'running') {
+          refresh();
+          setNotice(state.phase === 'done'
+            ? num(state.scanned) + ' فایل بررسی شد • ' + num(state.errors) + ' بدون موقعیت' + (state.warning ? ' • برخی مسیرها در دسترس نبودند' : '')
+            : state.warning || 'بررسی متوقف شد. برای ادامه پوشه را دوباره بررسی کنید.');
+        } else if (++tick % 5 === 0) refresh();
+      } catch (e) {showError(e as Error);}
+    }, 1000);
+    return () => {active = false; clearInterval(timer);};
+  }, [running]);
+
+  async function start(path: string) {
+    const state = await api<Scan>('scan', {path});
+    setScan({...state, windows: !!scan?.windows, phase:'running'});
+    setDialog('');
+    changeArchive(false);
+  }
+  function toggle(photo: Photo) {
+    api<Photo>('favorite', {id: photo.id, favorite: !photo.favorite}).then(updated => {
+      setDetail(prev => prev?.id === updated.id ? updated : prev);
+      refresh();
+    }).catch(showError);
+  }
+  const hasFilters = !!(filters.from || filters.to || filters.root_id || filters.bands);
+  const active = hasFilters || filters.bbox || filters.q || filters.country || filters.view !== 'all';
+  const title = filters.region || filters.country || (filters.q ? 'نتایج جست‌وجو' : views[filters.view]);
+  return <div className={'app' + (mobileMenu ? ' menu-open' : '')}>
+    <header className="top">
+      <div className="brand">
+        <button className="plain mobile-toggle" title="منو" onClick={() => setMobileMenu(!mobileMenu)}><Menu/></button>
+        <div className="logo" aria-hidden="true"><i/><i/><i/></div>
+        <h1>بانک تصویر</h1>
+      </div>
+      <div className="tools">
+        <div className="search">
+          <Search size={19}/>
+          <input ref={input} aria-label="جست‌وجو" placeholder="جست‌وجو در نام تصویر، کشور یا منطقه..." value={search}
+            onChange={e => setSearch(e.target.value)}/>
+          {search ? <button className="plain" aria-label="پاک کردن جست‌وجو" onClick={() => setSearch('')}><X size={15}/></button> : <kbd>/</kbd>}
+        </div>
+        <div className="spacer"/>
+        <div className="offline"><i/> آفلاین</div>
+        <div className="export-options" onBlur={e => {if (!e.currentTarget.contains(e.relatedTarget)) setExportOpen(false);}}>
+          <button className="secondary export" title="خروجی نتایج" onClick={() => setExportOpen(!exportOpen)}><ArrowDownToLine size={17}/><span>خروجی</span></button>
+          {exportOpen && <div className="menu">
+            <a download href={'/api/export?' + query} onClick={() => setExportOpen(false)}>فهرست CSV</a>
+            <a download href={'/api/export?format=geojson&' + query} onClick={() => setExportOpen(false)}>پوشش GeoJSON</a>
+          </div>}
+        </div>
+        <button className="primary add" title="افزودن پوشه" onClick={() => setDialog('import')}><Plus size={19}/><span>افزودن پوشه</span></button>
+      </div>
+    </header>
+    {mobileMenu && <div className="backdrop" onClick={() => setMobileMenu(false)}/>}
+    <aside>
+      <section className="library">
+        <h2>کتابخانه</h2>
+        {(Object.keys(views) as Filters['view'][]).map(view => {
+          const Icon = {all: Images, favorites: Star, missing: MapPinOff}[view];
+          const count = view === 'all' ? summary?.total : summary?.[view];
+          return <button key={view} className={!filters.country && filters.view === view ? 'active' : ''}
+            onClick={() => {update({...initial,view}); setMobileMenu(false);}}>
+            <Icon size={18}/><span>{views[view]}</span><small>{num(count ?? 0)}</small>
+          </button>;
+        })}
+      </section>
+      <div className="tree-title"><h2>مناطق جغرافیایی</h2><span>{num(countries.length)} کشور</span></div>
+      <CountryTree countries={countries} filters={filters} choose={patch => {
+        update(patch); if (patch.region !== undefined) setMobileMenu(false);
+      }}/>
+      <div className="side-bottom">
+        <button className="archive-mode" title={demo ? 'رفتن به آرشیو من' : 'دیدن نمونه‌های آزمایشی'}
+          onClick={() => changeArchive(!demo)}>
+          {demo ? <Database size={19}/> : <HardDrive size={19}/>}
+          <span>{demo ? 'آرشیو نمونه' : 'آرشیو من'}<small>{demo ? 'رفتن به آرشیو من' : size(summary?.size ?? 0) + ' • دیدن نمونه‌ها'}</small></span>
+          <ChevronLeft size={16}/>
+        </button>
+        <button className="help" onClick={() => setDialog('help')}><CircleHelp size={17}/> راهنمای برنامه</button>
+      </div>
+    </aside>
+    <main className={expanded ? 'expanded' : hiddenMap ? 'no-map' : ''}>
+      {demo !== undefined && <AtlasMap query={query} bbox={filters.bbox} focus={focus} expanded={expanded}
+        destination={destination} picking={!!pickFor} onPick={latlng => {
+          setPoint(latlng && [Number(latlng.lat.toFixed(7)), Number(latlng.lng.toFixed(7))]);
+          setDetail(pickFor);
+          setPickFor(null);
+          setExpanded(false);
+        }}
+        onExpand={() => setExpanded(!expanded)} onArea={bbox => update({bbox})}
+        onOpen={id => api<Photo>('item?id=' + id).then(setDetail).catch(showError)} onError={setNotice}/>}
+      <div className="browse">
+        {running && <button className="scan-state" onClick={() => setDialog('import')}><RefreshCw className="spin" size={15}/>
+          در حال بررسی پوشه‌ • {num(scan.scanned)} تصویر <span>جزئیات و توقف</span></button>}
+        <div className="toolbar">
+          <div className="collection-title">
+            <h2>{title}</h2><span>{num(result?.count ?? 0)} تصویر</span>
+            {active && <button className="clear" title="حذف محدودیت‌ها" onClick={() => update(initial)}><X size={14}/>{filters.bbox ? 'محدوده' : 'پاک کردن'}</button>}
+          </div>
+          <div className="spacer"/>
+          <button className="plain map-toggle" onClick={() => setHiddenMap(!hiddenMap)} title={hiddenMap ? 'نمایش نقشه' : 'پنهان کردن نقشه'}>
+            <PanelRightClose className={hiddenMap ? 'closed' : ''} size={17}/></button>
+          <button className={'secondary filters' + (hasFilters ? ' selected' : '')} title="فیلتر" onClick={() => setDialog('filter')}><SlidersHorizontal size={16}/><span>فیلتر</span></button>
+          <div className="secondary sort"><ArrowDownWideNarrow size={16}/><span>{sorts[sort]}</span><ChevronDown size={14}/>
+            <select aria-label="مرتب‌سازی" value={sort} onChange={e => {setSort(e.target.value as keyof typeof sorts); setPage(1);}}>
+              {Object.entries(sorts).map(([key,title]) => key !== 'size' || !demo ? <option value={key} key={key}>{title}</option> : null)}
+            </select>
+          </div>
+          <div className="layout">
+            <button title="نمای شبکه‌ای" className={!list ? 'selected' : ''} onClick={() => setList(false)}><LayoutGrid size={17}/></button>
+            <button title="نمای فهرست" className={list ? 'selected' : ''} onClick={() => setList(true)}><List size={19}/></button>
+          </div>
+        </div>
+        <div ref={gallery} className="gallery">
+          {result?.count === 0 && <div className="empty">
+            <Images size={31}/>
+            <h3>{active ? 'تصویری با این مشخصات پیدا نشد' : running ? 'در حال خواندن فایل‌ها…' : 'پوشهٔ تصاویر خود را اضافه کنید'}</h3>
+            {active ? <button className="secondary" onClick={() => update(initial)}>نمایش همه تصاویر</button>
+              : !running && <button className="primary" onClick={() => setDialog('import')}><FolderPlus size={17}/> افزودن پوشه</button>}
+          </div>}
+          <div className={list ? 'cards list' : 'cards'}>
+            {result?.items.map(photo => <article key={photo.id}>
+              <button className="card" onClick={() => setDetail(photo)}>
+                <div className="thumb"><Preview photo={photo}/></div>
+                <div className="caption">
+                  <strong dir="auto" title={photo.name}>{photo.name}</strong>
+                  <span><MapPin size={14}/>{photo.country || 'بدون موقعیت'}{photo.region && '، ' + photo.region}</span>
+                </div>
+                <time dateTime={photo.date}>{faDate(photo.date)}</time>
+              </button>
+              <Favorite photo={photo} toggle={toggle}/>
+            </article>)}
+          </div>
+          {result && result.pages > 1 && <div className="pagination">
+            <button aria-label="صفحه قبل" className="secondary" disabled={result.page === 1} onClick={() => setPage(result.page-1)}><ChevronRight size={17}/></button>
+            صفحه {num(result.page)} از {num(result.pages)}
+            <button aria-label="صفحه بعد" className="secondary" disabled={result.page === result.pages} onClick={() => setPage(result.page+1)}><ChevronLeft size={17}/></button>
+          </div>}
+        </div>
+      </div>
+    </main>
+    {dialog === 'import' && scan && <ImportDialog scan={scan} roots={summary?.roots ?? []} start={start}
+      cancel={() => api('cancel',{}).catch(showError)} close={() => setDialog('')}/>}
+    {dialog === 'filter' && <FilterDialog filters={filters} demo={!!demo} roots={summary?.roots ?? []}
+      apply={update} close={() => setDialog('')}/>}
+    {dialog === 'help' && <Help close={() => setDialog('')}/>}
+    {detail && <DetailDialog photo={detail} windows={!!scan?.windows} toggle={toggle} point={point}
+      pick={() => {setPickFor(detail); setDetail(null); setHiddenMap(false); setExpanded(true);}}
+      saved={p => {setDetail(p); setPoint(undefined); refresh();}}
+      close={() => {setDetail(null); setPoint(undefined);}}
+      locate={() => {setFocus({...detail}); setHiddenMap(false); setDetail(null); setPoint(undefined);}}/>}
+    {notice && <button className="notice" role="status" onClick={() => setNotice('')}>{notice}<X size={15}/></button>}
+  </div>;
+}
+
+createRoot(document.getElementById('root')!).render(<App/>);

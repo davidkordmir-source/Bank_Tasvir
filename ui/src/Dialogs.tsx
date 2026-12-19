@@ -1,0 +1,195 @@
+import {ReactNode, useEffect, useRef, useState} from 'react';
+import {ArrowUpLeft, Check, Copy, Folder, FolderOpen, ImageOff, LocateFixed, MapPin, RefreshCw, Star, X} from 'lucide-react';
+import {api, faDate, Filters, normalizeNumbers, num, Photo, Scan, size, sprite, Summary} from './model';
+
+export function Dialog({title, close, children, wide}: {title: string; close: () => void; children: ReactNode; wide?: boolean}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    ref.current!.showModal();
+    const dialog = ref.current!;
+    return () => dialog.close();
+  }, []);
+  return <dialog ref={ref} aria-label={title} className={wide ? 'wide' : ''} onCancel={close}
+    onClick={e => { if (e.target === e.currentTarget) close(); }}>
+    <div className="dialog-content">
+      <header><h2 dir="auto">{title}</h2><button className="plain" aria-label="بستن" onClick={close}><X size={20}/></button></header>
+      {children}
+    </div>
+  </dialog>;
+}
+
+export function ImportDialog({scan, roots, close, start, cancel}: {
+  scan: Scan; roots: Summary['roots']; close: () => void; start: (path: string) => Promise<void>; cancel: () => void;
+}) {
+  const [path, setPath] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(folder?: string) {
+    setError('');
+    setBusy(true);
+    try {
+      if (folder !== undefined) await start(folder);
+      else {
+        const picked = await api<{path: string}>('choose', {});
+        if (picked.path) setPath(picked.path);
+      }
+    } catch (e) {setError((e as Error).message);}
+    finally {setBusy(false);}
+  }
+  const running = scan.phase === 'running';
+  return <Dialog title="پوشه‌های آرشیو" close={close}>
+    <p>تصاویر GeoTIFF و BigTIFF در پوشه و زیرپوشه‌ها روی همین دستگاه فهرست می‌شوند. فایل‌های اصلی در مسیر خود می‌مانند.</p>
+    {running ?
+      <div className="progress">
+        <span><RefreshCw size={17} className="spin"/> در حال بررسی {num(scan.scanned)} تصویر</span>
+        <bdi dir="ltr">{scan.folder}</bdi>
+        <button className="secondary" onClick={cancel}>توقف بررسی</button>
+      </div>
+      : <form onSubmit={e => {e.preventDefault(); submit(path);}}>
+        <label htmlFor="folder">مسیر پوشه</label>
+        <div className="input-row">
+          <input id="folder" value={path} dir="ltr" onChange={e => setPath(e.target.value)}
+            placeholder={scan.windows ? 'D:\Satellite\GeoTIFF' : '/data/GeoTIFF'}/>
+          {scan.windows && <button className="secondary" type="button" disabled={busy} onClick={() => submit()}><FolderOpen size={17}/> انتخاب</button>}
+        </div>
+        {error && <p className="error">{error}</p>}
+        <button className="primary full" disabled={!path.trim() || busy}>شروع فهرست‌سازی</button>
+      </form>}
+    {scan.phase !== 'idle' && !running && <div className="report">
+      <b>{scan.phase === 'failed' ? 'بررسی ناموفق بود' : scan.phase === 'done' ? 'نتیجهٔ آخرین بررسی' : 'بررسی متوقف شد'}</b>
+      <p>{num(scan.scanned)} فایل بررسی شد • {num(scan.skipped)} بدون تغییر • {num(scan.errors)} نیازمند بررسی</p>
+      {!!scan.removed && <p>{num(scan.removed)} مسیر قدیمی از فهرست خارج شد.</p>}
+      {scan.warning && <p className="error">{scan.warning}</p>}
+    </div>}
+    {roots.length > 0 && <div className="source-list">
+      <h3>پوشه‌های ثبت‌شده</h3>
+      {roots.map(root => <div key={root.id}><Folder size={19}/><span><bdi dir="ltr">{root.path}</bdi>
+        <small>{num(root.count)} تصویر</small></span>
+        <button title="بررسی مجدد پوشه" disabled={busy || running} className="secondary" onClick={() => submit(root.path)}>
+          <RefreshCw size={14}/> بررسی مجدد
+        </button>
+      </div>)}
+    </div>}
+  </Dialog>;
+}
+
+export function FilterDialog({filters, demo, roots, apply, close}: {
+  filters: Filters; demo: boolean; roots: Summary['roots']; apply: (patch: Partial<Filters>) => void; close: () => void;
+}) {
+  const [draft, setDraft] = useState(filters);
+  return <Dialog title="فیلتر تصاویر" close={close}>
+    <form onSubmit={e => {e.preventDefault(); apply(draft); close();}}>
+      <div className="fields">
+        <label>از تاریخ میلادی<input type="date" max={draft.to} value={draft.from} onChange={e => setDraft({...draft, from:e.target.value})}/></label>
+        <label>تا تاریخ میلادی<input type="date" min={draft.from} value={draft.to} onChange={e => setDraft({...draft, to:e.target.value})}/></label>
+      </div>
+      {!demo && <><p>تاریخ از برچسب زمان TIFF و در صورت نبود آن از زمان آخرین تغییر فایل خوانده می‌شود.</p>
+        <label>باندهای تصویر<select value={draft.bands} onChange={e => setDraft({...draft,bands:e.target.value})}>
+          <option value="">همه باندها</option><option value="single">تک‌باند</option><option value="multi">چندباند</option>
+        </select></label>
+        <label>پوشه مبدأ<select value={draft.root_id} onChange={e => setDraft({...draft,root_id:e.target.value})}>
+          <option value="">همه پوشه‌ها</option>{roots.map(r => <option key={r.id} value={r.id} dir="ltr">{r.path}</option>)}
+        </select></label></>}
+      <div className="actions">
+        <button className="primary">اعمال فیلترها</button>
+        <button type="button" className="secondary" onClick={() => {apply({from:'',to:'',bands:'',root_id:''}); close();}}>پاک کردن فیلترها</button>
+      </div>
+    </form>
+  </Dialog>;
+}
+
+export function Preview({photo, large=false}: {photo: Photo; large?: boolean}) {
+  const [failed, setFailed] = useState(false);
+  if (photo.sample !== null) return <div className="example" style={sprite(photo.sample)}/>;
+  if (failed || !photo.width) return <span className="no-preview"><ImageOff/>{large && 'پیش‌نمایش در دسترس نیست'}</span>;
+  return <img alt={photo.name} loading={large ? 'eager' : 'lazy'} src={'/api/preview?id=' + photo.id + (large ? '&large=1' : '')} onError={() => setFailed(true)}/>;
+}
+
+export function Favorite({photo, toggle}: {photo: Photo; toggle: (p: Photo) => void}) {
+  return <button className={'favorite' + (photo.favorite ? ' marked' : '')} aria-pressed={!!photo.favorite}
+    title={photo.favorite ? 'حذف از علاقه‌مندی‌ها' : 'افزودن به علاقه‌مندی‌ها'} onClick={() => toggle(photo)}>
+    <Star size={16} fill={photo.favorite ? 'currentColor' : 'none'}/>
+  </button>;
+}
+
+export function DetailDialog({photo, windows, toggle, saved, locate, close, pick, point}: {
+  photo: Photo; windows: boolean; toggle: (p: Photo) => void; saved: (p: Photo) => void; locate: () => void; close: () => void;
+  pick: () => void; point?: [number, number];
+}) {
+  const [lon, setLon] = useState((point?.[1] ?? photo.lon)?.toString() ?? '');
+  const [lat, setLat] = useState((point?.[0] ?? photo.lat)?.toString() ?? '');
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState('');
+  const demo = photo.sample !== null;
+  async function action(name: 'location'|'copy'|'reveal') {
+    try {
+      setError('');
+      if (name === 'copy') {
+        await navigator.clipboard.writeText(photo.path);
+        setCopied(true);
+      }
+      if (name === 'reveal') await api('reveal', {id: photo.id});
+      if (name === 'location') {
+        const updated = await api<Photo>('location', {id:photo.id, lon:normalizeNumbers(lon), lat:normalizeNumbers(lat)});
+        saved(updated);
+      }
+    } catch (e) {setError((e as Error).message);}
+  }
+  return <Dialog title={photo.name} wide close={close}>
+    <div className="details">
+      <div className="large-preview"><Preview photo={photo} large/><Favorite photo={photo} toggle={toggle}/></div>
+      <div className="metadata">
+        <h3><MapPin size={19}/>{[photo.country, photo.region].filter(Boolean).join('، ') || 'بدون موقعیت'}</h3>
+        <dl>
+          {photo.lat !== null && photo.lon !== null && <>
+            <dt>{photo.manual ? 'مختصات دستی' : 'مرکز تصویر'}</dt>
+            <dd dir="ltr">{photo.lat.toFixed(5)}, {photo.lon.toFixed(5)}</dd>
+          </>}
+          <dt>تاریخ فایل</dt><dd>{faDate(photo.date)}</dd>
+          {!demo && <>
+            <dt>سیستم مختصات</dt><dd dir="ltr">{photo.crs || '—'}</dd>
+            {photo.resolution !== null && <><dt>اندازه تقریبی پیکسل</dt><dd>{num(photo.resolution)} متر</dd></>}
+            {!!photo.width && <><dt>ابعاد پیکسلی</dt><dd dir="ltr">{num(photo.width)} × {num(photo.height)}</dd>
+              <dt>باند و نوع داده</dt><dd>{num(photo.bands)} • {photo.dtype}</dd></>}
+            <dt>حجم فایل</dt><dd>{size(photo.size)}</dd>
+          </>}
+        </dl>
+        {demo && <p>تصویر و اطلاعات این نمونه برای نمایش امکانات برنامه شبیه‌سازی شده‌اند.</p>}
+        {photo.error && <p className="error">{photo.error}</p>}
+        {photo.lat !== null && <button className="secondary full" onClick={locate}><LocateFixed size={16}/> نمایش روی نقشه</button>}
+        {!demo && <>
+          {!!photo.width && (photo.lat === null || !!photo.manual) &&
+            <form onSubmit={e => {e.preventDefault(); action('location');}}>
+              <div className="fields">
+                <label>عرض جغرافیایی<input dir="ltr" required placeholder="35.68" value={lat} onChange={e => setLat(e.target.value)}/></label>
+                <label>طول جغرافیایی<input dir="ltr" required placeholder="51.41" value={lon} onChange={e => setLon(e.target.value)}/></label>
+              </div>
+              <div className="actions">
+                <button type="button" className="secondary" onClick={pick}>انتخاب روی نقشه</button>
+                <button className="primary">ثبت نقطه در فهرست</button>
+              </div>
+            </form>}
+          <p dir="ltr" className="file-path">{photo.path}</p>
+          <div className="actions">
+            {windows && <button className="secondary" onClick={() => action('reveal')}><ArrowUpLeft size={15}/> نمایش در پوشه</button>}
+            <button className="secondary" onClick={() => action('copy')}>{copied ? <Check size={15}/> : <Copy size={15}/>} کپی مسیر</button>
+          </div>
+        </>}
+        {error && <p className="error">{error}</p>}
+      </div>
+    </div>
+  </Dialog>;
+}
+
+export function Help({close}: {close: () => void}) {
+  return <Dialog title="راهنمای بانک تصویر" close={close}>
+    <h3>افزودن آرشیو</h3>
+    <p>از «افزودن پوشه» برای معرفی مسیر GeoTIFFها استفاده کنید. در بررسی مجدد فقط فایل‌های تازه یا تغییریافته خوانده می‌شوند. آرشیو نمونه مستقل است.</p>
+    <h3>جست‌وجوی جغرافیایی</h3>
+    <p>کشور و منطقه با نقطهٔ مرکزی و مرزهای تقریبی Natural Earth تعیین می‌شوند. با ابزار کادر روی نقشه می‌توانید همهٔ تصاویری را که مستطیل پوشش آن‌ها با محدوده برخورد دارد پیدا کنید.</p>
+    <h3>دسترسی محلی</h3>
+    <p>پایگاه داده و پیش‌نمایش‌ها در پوشهٔ محلی برنامه ذخیره می‌شوند. برای نسخهٔ اصلی به درایو منبع نیاز دارید. در ویندوز، محل پیش‌فرض داده‌ها <bdi dir="ltr">%LOCALAPPDATA%\BankTasvir</bdi> است.</p>
+    <h3>منابع</h3>
+    <p>مرزها از Natural Earth و نقشه‌های پایه از NASA Blue Marble و Shaded Relief در Basemap هستند. تصاویر بخش نمونه با هوش مصنوعی تولید شده‌اند.</p>
+  </Dialog>;
+}
