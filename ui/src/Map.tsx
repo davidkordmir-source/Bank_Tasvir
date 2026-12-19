@@ -7,6 +7,7 @@ import {api, Bounds, Group, num, Photo, sprite} from './model';
 type Props = {
   query: string;
   bbox: string;
+  project?: GeoJSON.Geometry;
   destination: Bounds | null;
   picking: boolean;
   onPick: (point?: L.LatLng) => void;
@@ -237,10 +238,16 @@ export function AtlasMap(props: Props) {
   }, [props.query]);
 
   useEffect(() => {
+    if (props.project) {
+      const map = mapRef.current!;
+      const layer = L.geoJSON(props.project, {interactive:false, style:{color:'#41e4be', weight:2, fillOpacity:.12}}).addTo(map);
+      map.fitBounds(layer.getBounds(), {padding:[48,48], maxZoom:16, animate:false});
+      return () => {layer.remove();};
+    }
     if (!props.bbox) return;
     const layer = rectangles(props.bbox.split(',').map(Number) as Bounds, '#41e4be').addTo(mapRef.current!);
     return () => { layer.remove(); };
-  }, [props.bbox]);
+  }, [props.bbox,props.project]);
 
   useEffect(() => {
     const map = mapRef.current!;

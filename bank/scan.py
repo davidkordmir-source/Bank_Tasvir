@@ -103,8 +103,11 @@ class Scanner:
                 except (OSError, OverflowError, ValueError) as exc:
                     record_failure(exc)
                     continue
-                old = db.execute("SELECT id,mtime,size,error FROM images WHERE path=?", (str(path),)).fetchone()
-                if old and old["mtime"] == info.st_mtime_ns and old["size"] == info.st_size:
+                old = db.execute("SELECT id,mtime,size,error,date_source,manual FROM images WHERE path=?",
+                                 (str(path),)).fetchone()
+                # Refresh legacy metadata once, preserving manual points.
+                if (old and (old["date_source"] or old["manual"]) and
+                        old["mtime"] == info.st_mtime_ns and old["size"] == info.st_size):
                     known.append((stamp, old["id"]))
                     skipped += 1
                     errors += int(bool(old["error"]))
@@ -112,6 +115,7 @@ class Scanner:
                     meta = image_metadata(path, self.atlas)
                     errors += int(bool(meta.get("error")))
                     meta.setdefault("date", file_date)
+                    meta.setdefault("date_source", "mtime")
                     changed.append(dict(**meta, name=filename, path=str(path), size=info.st_size,
                                         mtime=info.st_mtime_ns, root_id=root_id, seen=stamp))
                 scanned += 1

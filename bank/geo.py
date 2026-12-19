@@ -17,6 +17,8 @@ from rasterio.enums import ColorInterp, Resampling
 from rasterio.errors import NotGeoreferencedWarning, RasterioError
 from rasterio.warp import transform
 
+from .analysis import outline
+
 DATA = Path(__file__).parent / "data"
 OPTIONS = dict(PROJ_NETWORK="OFF", GDAL_PAM_ENABLED="NO", GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
                GDAL_CACHEMAX=128 * 1024**2, GDAL_NUM_THREADS="1")
@@ -72,7 +74,7 @@ def footprint(dataset):
         west, east = -180, 180
     elif east > 180:
         east -= 360
-    return dict(lon=(lons[0] + 180) % 360 - 180, lat=lats[0], west=west, east=east,
+    return dict(outline=outline(edges, lats[2:]), lon=(lons[0] + 180) % 360 - 180, lat=lats[0], west=west, east=east,
                 south=max(-90, min(lats[2:])), north=min(90, max(lats[2:])),
                 resolution=pixel_distance(lons[0], lats[0], lons[1], lats[1]))
 
@@ -86,6 +88,7 @@ def image_metadata(path, atlas):
             if stamp := ds.tags().get("TIFFTAG_DATETIME"):
                 try:
                     meta["date"] = datetime.strptime(stamp.strip(), "%Y:%m:%d %H:%M:%S").date().isoformat()
+                    meta["date_source"] = "tiff"
                 except ValueError:
                     pass
             if not ds.crs or ds.transform.is_identity or not ds.transform.determinant:
@@ -99,40 +102,47 @@ def image_metadata(path, atlas):
     return meta
 
 
+def read_pixels(ds, width, height, window=None):
+    """Only materialize the selected bands at preview resolution."""
+    rgb = (ColorInterp.red, ColorInterp.green, ColorInterp.blue)
+    if all(color in ds.colorinterp for color in rgb):
+        indexes = [ds.colorinterp.index(c) + 1 for c in rgb]
+    else:
+        indexes = [1, 2, 3] if ds.count >= 3 else [1]
+    pixels = ds.read(indexes, window=window, out_shape=(len(indexes), height, width),
+                     masked=True, resampling=Resampling.nearest)
+    if ds.colorinterp[0] == ColorInterp.palette:
+        colors = ds.colormap(1)
+        palette = np.zeros((max(colors) + 1, 3), dtype="uint8")
+        for key, color in colors.items():
+            palette[key] = color[:3]
+        values = palette[pixels[0].filled(0)]
+    else:
+        values = np.moveaxis(pixels.filled(0), 0, 2)
+        if values.dtype != np.uint8:
+            values = np.abs(values) if np.iscomplexobj(values) else values.astype("float32")
+            valid = ~np.moveaxis(np.ma.getmaskarray(pixels), 0, 2) & np.isfinite(values)
+            for i in range(len(indexes)):
+                band = values[:, :, i]
+                samples = band[valid[:, :, i]]
+                if samples.size:
+                    low, high = np.percentile(samples, (2, 98))
+                    if high > low:
+                        band[:] = (band - low) * (255.0 / (high - low))
+            values[~valid] = 0
+            values = values.clip(0, 255).astype("uint8")
+        if len(indexes) == 1:
+            values = values[:, :, 0]
+    valid = np.any(~np.ma.getmaskarray(pixels) & np.isfinite(pixels.data), axis=0)
+    return values, valid
+
+
 def render(path, size):
     """Request a decimated GDAL read, using internal overviews when available."""
     with rasterio.Env(**OPTIONS), rasterio.open(path, driver="GTiff") as ds:
         ratio = min(1.0, size / max(ds.width, ds.height))
         width, height = max(1, round(ds.width * ratio)), max(1, round(ds.height * ratio))
-        rgb = (ColorInterp.red, ColorInterp.green, ColorInterp.blue)
-        if all(color in ds.colorinterp for color in rgb):
-            indexes = [ds.colorinterp.index(c) + 1 for c in rgb]
-        else:
-            indexes = [1, 2, 3] if ds.count >= 3 else [1]
-        pixels = ds.read(indexes, out_shape=(len(indexes), height, width),
-                         masked=True, resampling=Resampling.nearest)
-        if ds.colorinterp[0] == ColorInterp.palette:
-            colors = ds.colormap(1)
-            palette = np.zeros((max(colors) + 1, 3), dtype="uint8")
-            for key, color in colors.items():
-                palette[key] = color[:3]
-            values = palette[pixels[0].filled(0)]
-        else:
-            values = np.moveaxis(pixels.filled(0), 0, 2)
-            if values.dtype != np.uint8:
-                values = np.abs(values) if np.iscomplexobj(values) else values.astype("float32")
-                valid = ~np.moveaxis(np.ma.getmaskarray(pixels), 0, 2) & np.isfinite(values)
-                for i in range(len(indexes)):
-                    band = values[:, :, i]
-                    samples = band[valid[:, :, i]]
-                    if samples.size:
-                        low, high = np.percentile(samples, (2, 98))
-                        if high > low:
-                            band[:] = (band - low) * (255.0 / (high - low))
-                values[~valid] = 0
-                values = values.clip(0, 255).astype("uint8")
-            if len(indexes) == 1:
-                values = values[:, :, 0]
+        values, _ = read_pixels(ds, width, height)
     output = io.BytesIO()
     Image.fromarray(values).save(output, "JPEG", quality=86)
     return output.getvalue()

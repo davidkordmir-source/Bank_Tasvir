@@ -6,6 +6,9 @@ export type Photo = {
   name: string;
   size: number;
   date: string;
+  date_source: 'tiff'|'mtime'|null;
+  coverage?: number|null;
+  has_outline?: boolean;
   width: number;
   height: number;
   bands: number;
@@ -76,7 +79,7 @@ export const initial: Filters = {
   view: 'all', country: '', region: '', q: '', bbox: '', from: '', to: '', bands: '', root_id: '',
 };
 export const views = {all: 'همه تصاویر', favorites: 'علاقه‌مندی‌ها', missing: 'بدون موقعیت'};
-export const sorts = {recent: 'جدیدترین', oldest: 'قدیمی‌ترین', name: 'نام تصویر', size: 'بیشترین حجم'};
+export const sorts = {best: 'بهترین تصویر برای محدوده', recent: 'جدیدترین', oldest: 'قدیمی‌ترین', name: 'نام تصویر', size: 'بیشترین حجم'};
 
 export async function api<T>(url: string, body?: object, signal?: AbortSignal): Promise<T> {
   const response = await fetch('/api/' + url, {
@@ -110,7 +113,7 @@ export const size = (n: number) => {
   return num(n / (1024 ** i)) + ' ' + ['بایت', 'کیلوبایت', 'مگابایت', 'گیگابایت', 'ترابایت'][i];
 };
 const dateFormat = new Intl.DateTimeFormat('fa-IR', {day:'numeric', month:'long', year:'numeric'});
-export const faDate = (date: string) => dateFormat.format(new Date(date + 'T12:00:00'));
+export const faDate = (date: string) => date ? dateFormat.format(new Date(date + 'T12:00:00')) : 'نامعلوم';
 export function sprite(sample: number) {
   // A single, locally bundled sheet of synthetic examples, three columns by four rows.
   return {backgroundImage: 'url(/data/examples.png)', backgroundSize: '300% 400%',

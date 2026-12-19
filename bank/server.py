@@ -4,14 +4,18 @@ import json
 import mimetypes
 import os
 import sqlite3
+import secrets
 import subprocess
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
+import shapely
 from rasterio.errors import RasterioError
 
-from . import catalog
+from . import analysis, catalog
+from .compare import compare
 from .geo import DATA, Atlas, Previews
 from .scan import Scanner
 
@@ -89,6 +93,8 @@ class LocalServer(ThreadingHTTPServer):
         self.atlas = Atlas()
         catalog.initialize(self.database, self.atlas)
         self.previews = Previews(directory)
+        self.projects = {}
+        self.project_lock = threading.Lock()
         self.scanner = Scanner(self.database, self.atlas)
         super().__init__(("127.0.0.1", port), Handler)
 
@@ -117,7 +123,7 @@ class Handler(BaseHTTPRequestHandler):
             self.dispatch()
         except (BrokenPipeError, ConnectionResetError):
             return
-        except (ValueError, KeyError, TypeError, OverflowError) as exc:
+        except (ValueError, KeyError, TypeError, OverflowError, RecursionError, shapely.errors.GEOSException) as exc:
             self.json({"error": str(exc)}, 400)
         except (OSError, sqlite3.Error, RasterioError) as exc:
             self.json({"error": str(exc)}, 500)
@@ -132,9 +138,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         if self.command == "POST":
             length = int(self.headers.get("Content-Length", 0))
-            if self.headers.get("X-Bank-Tasvir") != "1" or not 1 <= length <= 65536:
+            limit = 2**20 if path == "/api/project" else 65536
+            if self.headers.get("X-Bank-Tasvir") != "1" or not 1 <= length <= limit:
                 return self.send_error(403)
-            return self.json(self.modify(path, json.loads(self.rfile.read(length))))
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError("درخواست نامعتبر است.")
+            return self.json(self.modify(path, body))
 
         if path == "/api/status":
             return self.json({**self.server.scanner.snapshot(), "windows": os.name == "nt"})
@@ -142,6 +152,17 @@ class Handler(BaseHTTPRequestHandler):
             with catalog.connection(self.server.database) as db:
                 if path == "/api/summary":
                     return self.json(catalog.summary(db, params.get("demo") == "1"))
+                params.pop("_selected", None)
+                if path in {"/api/images", "/api/map", "/api/export", "/api/gaps"}:
+                    region = self.region(params)
+                    if path == "/api/gaps":
+                        if region is None or analysis.area(region) <= 0:
+                            raise ValueError("ابتدا محدوده‌ای با مساحت مثبت انتخاب کنید.")
+                        matches = catalog.candidates(db, params, region)
+                        return self.json(analysis.gaps(matches, region, params["since"], params["metres"]))
+                    if region is not None:
+                        viewport = params.get("viewport") if path == "/api/map" else None
+                        catalog.select_area(db, params, region, viewport=viewport)
                 if path == "/api/images":
                     return self.json(catalog.results(db, params))
                 if path == "/api/map":
@@ -172,7 +193,35 @@ class Handler(BaseHTTPRequestHandler):
         self.send(file.read_bytes(), mime or mimetypes.guess_type(file)[0] or "application/octet-stream",
                   cache=file.suffix != ".html")
 
+    def region(self, params):
+        if key := params.get("project"):
+            with self.server.project_lock:
+                if key not in self.server.projects:
+                    raise ValueError("محدودهٔ پروژه را دوباره وارد کنید.")
+                return self.server.projects[key]
+        if raw := params.get("bbox"):
+            region = analysis.rectangle(*catalog.parse_bounds(raw))
+            if region.area:  # A click on coincident markers is a point search.
+                return region
+
     def modify(self, path, body):
+        if path == "/api/project":
+            region = analysis.project(body)
+            key = secrets.token_hex(16)
+            with self.server.project_lock:
+                projects = self.server.projects
+                if len(projects) >= 16:
+                    projects.pop(next(iter(projects)))
+                projects[key] = region
+            return dict(key=key, geometry=shapely.geometry.mapping(region))
+        if path == "/api/compare":
+            with catalog.connection(self.server.database) as db:
+                rows = [get_image(db, int(body[key])) for key in ("before", "after")]
+            with self.server.previews.workers:
+                try:
+                    return compare(rows, body)
+                except (OSError, RasterioError) as exc:
+                    raise ValueError("خواندن تصاویر ممکن نشد. اتصال درایو و فایل‌ها را بررسی کنید.") from exc
         scanner = self.server.scanner
         if path == "/api/choose":
             return {"path": choose_directory()}

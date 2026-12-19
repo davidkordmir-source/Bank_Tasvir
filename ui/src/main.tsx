@@ -5,6 +5,7 @@ import {
   Database, FolderPlus, Globe2, HardDrive, Images, LayoutGrid, List, MapPin, MapPinOff,
   Menu, PanelRightClose, Plus, RefreshCw, Search, SlidersHorizontal, Star, X,
 } from 'lucide-react';
+import {AnalysisBar, CardAnalysis, CompareDialog, GapDialog, Project} from './Analysis';
 import {AtlasMap} from './Map';
 import {DetailDialog, Favorite, FilterDialog, Help, ImportDialog, Preview} from './Dialogs';
 import {api, Bounds, Country, faDate, Filters, groupCountries, initial, normalizeNumbers, num, Photo, Results, Scan, size, sorts, Summary, views} from './model';
@@ -40,6 +41,11 @@ function CountryTree({countries, filters, choose}: {countries: Country[]; filter
   </div>;
 }
 
+function hasArea(bounds: string) {
+  const [w,s,e,n] = bounds.split(',').map(Number);
+  return !!bounds && w !== e && n > s;
+}
+
 function App() {
   const [summary, setSummary] = useState<Summary>();
   const [result, setResult] = useState<Results>();
@@ -47,6 +53,9 @@ function App() {
   const [demo, setDemo] = useState<boolean>();
   const [filters, setFilters] = useState(initial);
   const [search, setSearch] = useState('');
+  const [project, setProject] = useState<Project>();
+  const [pair, setPair] = useState<Photo[]>([]);
+  const area = !!project || hasArea(filters.bbox);
   const [page, setPage] = useState(1);
   const [sort, setSort] = useState<keyof typeof sorts>('recent');
   const [revision, setRevision] = useState(0);
@@ -54,7 +63,7 @@ function App() {
   const [hiddenMap, setHiddenMap] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [list, setList] = useState(false);
-  const [dialog, setDialog] = useState<'import'|'filter'|'help'|''>('');
+  const [dialog, setDialog] = useState<'import'|'filter'|'help'|'gaps'|'compare'|''>('');
   const [detail, setDetail] = useState<Photo | null>(null);
   const [focus, setFocus] = useState<Photo | null>(null);
   const [destination, setDestination] = useState<Bounds | null>(null);
@@ -66,7 +75,7 @@ function App() {
   const gallery = useRef<HTMLDivElement>(null);
   const refresh = () => setRevision(value => value+1);
   const countries = useMemo(() => groupCountries(summary), [summary]);
-  const query = new URLSearchParams({...filters, demo:demo ? '1' : '0', revision:String(revision)}).toString();
+  const query = new URLSearchParams({...filters, project:project?.key ?? '', demo:demo ? '1' : '0', revision:String(revision)}).toString();
   const running = scan?.phase === 'running';
 
   function update(patch: Partial<Filters>) {
@@ -74,7 +83,12 @@ function App() {
     setPage(1);
     setFocus(null);
     if (patch.q !== undefined) setSearch(patch.q);
-    if (patch.bbox) setExpanded(false);
+    if (patch.bbox !== undefined) {
+      setProject(undefined);
+      if (hasArea(patch.bbox)) setSort('best');
+      else if (sort === 'best') setSort('recent');
+      if (patch.bbox) setExpanded(false);
+    }
     if (patch.country !== undefined) {
       const areas = summary?.regions.filter(r => r.country === patch.country &&
         (!patch.region || r.region === patch.region)) ?? [];
@@ -87,6 +101,7 @@ function App() {
   function changeArchive(value: boolean) {
     localStorage.setItem('bank-archive', value ? 'demo' : 'local');
     setDemo(value);
+    setPair([]);
     setSort('recent');
     update(initial);
     setMobileMenu(false);
@@ -145,7 +160,7 @@ function App() {
     if (demo === undefined) return;
     const controller = new AbortController();
     api<Results>('images?' + query + '&page=' + page + '&sort=' + sort, undefined, controller.signal)
-      .then(setResult).catch(showError);
+      .then(setResult).catch(e => {if (!controller.signal.aborted) {setResult(undefined); showError(e);}});
     return () => controller.abort();
   }, [demo,query,page,sort]);
 
@@ -183,7 +198,7 @@ function App() {
     }).catch(showError);
   }
   const hasFilters = !!(filters.from || filters.to || filters.root_id || filters.bands);
-  const active = hasFilters || filters.bbox || filters.q || filters.country || filters.view !== 'all';
+  const active = area || hasFilters || filters.bbox || filters.q || filters.country || filters.view !== 'all';
   const title = filters.region || filters.country || (filters.q ? 'نتایج جست‌وجو' : views[filters.view]);
   return <div className={'app' + (mobileMenu ? ' menu-open' : '')}>
     <header className="top">
@@ -239,7 +254,7 @@ function App() {
       </div>
     </aside>
     <main className={expanded ? 'expanded' : hiddenMap ? 'no-map' : ''}>
-      {demo !== undefined && <AtlasMap query={query} bbox={filters.bbox} focus={focus} expanded={expanded}
+      {demo !== undefined && <AtlasMap query={query} bbox={filters.bbox} project={project?.geometry} focus={focus} expanded={expanded}
         destination={destination} picking={!!pickFor} onPick={latlng => {
           setPoint(latlng && [Number(latlng.lat.toFixed(7)), Number(latlng.lng.toFixed(7))]);
           setDetail(pickFor);
@@ -251,10 +266,17 @@ function App() {
       <div className="browse">
         {running && <button className="scan-state" onClick={() => setDialog('import')}><RefreshCw className="spin" size={15}/>
           در حال بررسی پوشه‌ • {num(scan.scanned)} تصویر <span>جزئیات و توقف</span></button>}
+        <AnalysisBar area={area} demo={!!demo} pair={pair} clear={() => setPair([])} show={setDialog}
+          error={setNotice} load={p => {
+            update({bbox:'',view:'all'});
+            setProject(p);
+            setHiddenMap(false);
+            setSort('best');
+          }}/>
         <div className="toolbar">
           <div className="collection-title">
             <h2>{title}</h2><span>{num(result?.count ?? 0)} تصویر</span>
-            {active && <button className="clear" title="حذف محدودیت‌ها" onClick={() => update(initial)}><X size={14}/>{filters.bbox ? 'محدوده' : 'پاک کردن'}</button>}
+            {active && <button className="clear" title="حذف محدودیت‌ها" onClick={() => update(initial)}><X size={14}/>{area ? 'محدوده' : 'پاک کردن'}</button>}
           </div>
           <div className="spacer"/>
           <button className="plain map-toggle" onClick={() => setHiddenMap(!hiddenMap)} title={hiddenMap ? 'نمایش نقشه' : 'پنهان کردن نقشه'}>
@@ -262,7 +284,7 @@ function App() {
           <button className={'secondary filters' + (hasFilters ? ' selected' : '')} title="فیلتر" onClick={() => setDialog('filter')}><SlidersHorizontal size={16}/><span>فیلتر</span></button>
           <div className="secondary sort"><ArrowDownWideNarrow size={16}/><span>{sorts[sort]}</span><ChevronDown size={14}/>
             <select aria-label="مرتب‌سازی" value={sort} onChange={e => {setSort(e.target.value as keyof typeof sorts); setPage(1);}}>
-              {Object.entries(sorts).map(([key,title]) => key !== 'size' || !demo ? <option value={key} key={key}>{title}</option> : null)}
+              {Object.entries(sorts).map(([key,title]) => (key !== 'best' || area) && (key !== 'size' || !demo) ? <option value={key} key={key}>{title}</option> : null)}
             </select>
           </div>
           <div className="layout">
@@ -271,6 +293,10 @@ function App() {
           </div>
         </div>
         <div ref={gallery} className="gallery">
+          {area && <p className="ranking">
+            {sort === 'best' && 'اولویت با پوشش بیشتر، سپس پیکسل کوچک‌تر و در پایان تاریخ جدیدتر است. '}
+            پوشش هندسی است و پیکسل‌های نامعتبر را هم در بر می‌گیرد. زمان تغییر فایل در رتبه‌بندی لحاظ نمی‌شود.
+          </p>}
           {result?.count === 0 && <div className="empty">
             <Images size={31}/>
             <h3>{active ? 'تصویری با این مشخصات پیدا نشد' : running ? 'در حال خواندن فایل‌ها…' : 'پوشهٔ تصاویر خود را اضافه کنید'}</h3>
@@ -287,6 +313,8 @@ function App() {
                 </div>
                 <time dateTime={photo.date}>{faDate(photo.date)}</time>
               </button>
+              <CardAnalysis photo={photo} area={area} pair={pair} toggle={p =>
+                setPair(prev => prev.some(item => item.id === p.id) ? prev.filter(item => item.id !== p.id) : [...prev,p])}/>
               <Favorite photo={photo} toggle={toggle}/>
             </article>)}
           </div>
@@ -301,7 +329,9 @@ function App() {
     {dialog === 'import' && scan && <ImportDialog scan={scan} roots={summary?.roots ?? []} start={start}
       cancel={() => api('cancel',{}).catch(showError)} close={() => setDialog('')}/>}
     {dialog === 'filter' && <FilterDialog filters={filters} demo={!!demo} roots={summary?.roots ?? []}
-      apply={update} close={() => setDialog('')}/>}
+      apply={({from,to,bands,root_id}) => update({from,to,bands,root_id})} close={() => setDialog('')}/>}
+    {dialog === 'gaps' && <GapDialog query={query} close={() => setDialog('')}/>}
+    {dialog === 'compare' && <CompareDialog pair={pair} close={() => setDialog('')}/>}
     {dialog === 'help' && <Help close={() => setDialog('')}/>}
     {detail && <DetailDialog photo={detail} windows={!!scan?.windows} toggle={toggle} point={point}
       pick={() => {setPickFor(detail); setDetail(null); setHiddenMap(false); setExpanded(true);}}

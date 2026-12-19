@@ -5,10 +5,12 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import date, timedelta
 
+from . import analysis
+
 PAGE_SIZE = 24
 FIELDS = ("name", "path", "size", "mtime", "date", "width", "height", "bands", "dtype", "crs",
           "resolution", "lon", "lat", "west", "south", "east", "north", "country", "region",
-          "iso", "error", "manual", "root_id", "seen", "sample")
+          "iso", "error", "manual", "root_id", "seen", "sample", "date_source", "outline")
 SORTS = {"recent": "date DESC, id DESC", "oldest": "date, id",
          "size": "size DESC, id", "name": "name COLLATE NOCASE, id"}
 
@@ -23,7 +25,7 @@ CREATE TABLE IF NOT EXISTS images (
     width INTEGER, height INTEGER, bands INTEGER, dtype TEXT, crs TEXT, resolution REAL,
     lon REAL, lat REAL, west REAL, south REAL, east REAL, north REAL,
     country TEXT, region TEXT, iso TEXT, error TEXT, manual INTEGER,
-    seen INTEGER, sample INTEGER, favorite INTEGER DEFAULT 0
+    seen INTEGER, sample INTEGER, favorite INTEGER DEFAULT 0, date_source TEXT, outline TEXT
 );
 CREATE INDEX IF NOT EXISTS geography ON images(country,region);
 CREATE INDEX IF NOT EXISTS dates ON images(date);
@@ -97,6 +99,10 @@ def initialize(path, atlas):
     with connection(path) as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
+        columns = {r["name"] for r in db.execute("PRAGMA table_info(images)")}
+        for name in ("date_source", "outline"):
+            if name not in columns:
+                db.execute(f"ALTER TABLE images ADD COLUMN {name} TEXT")
         seed_examples(db, atlas)
 
 
@@ -148,7 +154,9 @@ def criteria(params):
         clauses.append("bands=1")
     if params.get("bands") == "multi":
         clauses.append("bands>1")
-    if raw := params.get("bbox"):
+    if params.get("_selected") is True:
+        clauses.append("id IN (SELECT image_id FROM selected)")
+    elif raw := params.get("bbox"):
         w, s, e, n = parse_bounds(raw)
         overlap = "east>=? AND west<=?" if w <= e else "(east>=? OR west<=?)"
         clauses.append(f"""id IN (SELECT image_id FROM footprints
@@ -157,15 +165,48 @@ def criteria(params):
     return " AND ".join(clauses), values
 
 
+def candidates(db, params, region, viewport=None):
+    bounds = params.get("bbox") if not params.get("project") else None
+    where, args = criteria({**params, "bbox": bounds or ",".join(map(str, region.bounds))})
+    if viewport:
+        w, s, e, n = parse_bounds(viewport)
+        where += " AND lon BETWEEN ? AND ? AND lat BETWEEN ? AND ?"
+        args.extend((w, e, s, n))
+    rows = db.execute(f"""SELECT id, west, south, east, north, outline, manual, lon, lat,
+                          date, date_source, sample, resolution FROM images WHERE {where}""", args)
+    return analysis.intersections(rows, region)
+
+
+def select_area(db, params, region, *, viewport=None):
+    """Materialize once per request so map, export and pagination agree."""
+    total = analysis.area(region)
+    if total <= 0:
+        raise ValueError("محدوده باید مساحت مثبت داشته باشد.")
+    db.execute("CREATE TEMP TABLE selected(image_id INTEGER PRIMARY KEY, coverage REAL)")
+    db.executemany("INSERT INTO selected VALUES (?,?)", (
+        (row["id"], analysis.percent(geom, total) if geom is not None and not viewport else None)
+        for row, geom in candidates(db, params, region, viewport)))
+    params["_selected"] = True
+
+
 def results(db, params):
     where, args = criteria(params)
     order = SORTS.get(params.get("sort"), SORTS["recent"])
+    source = "images"
+    if params.get("_selected") is True:
+        source += " JOIN selected ON images.id=selected.image_id"
+        if params.get("sort") == "best":
+            order = """round(coverage, 8) DESC, coalesce(resolution,0)<=0, resolution,
+                       CASE WHEN date_source='tiff' OR sample IS NOT NULL THEN date END DESC, id"""
     count = db.execute(f"SELECT count(*) FROM images WHERE {where}", args).fetchone()[0]
     pages = max(1, math.ceil(count / PAGE_SIZE))
     page = max(1, min(int(params.get("page", 1)), pages))
-    records = db.execute(f"SELECT * FROM images WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
+    records = db.execute(f"SELECT * FROM {source} WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
                          [*args, PAGE_SIZE, (page-1)*PAGE_SIZE])
-    return dict(count=count, page=page, pages=pages, items=list(map(dict, records)))
+    items = list(map(dict, records))
+    for item in items:
+        item["has_outline"] = bool(item.pop("outline"))
+    return dict(count=count, page=page, pages=pages, items=items)
 
 
 def markers(db, params):
