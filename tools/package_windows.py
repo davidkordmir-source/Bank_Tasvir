@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -14,9 +15,19 @@ OUT = ROOT / "build"
 VERSION = "3.13.17"
 RUNTIME_SHA256 = "dce409744b088f94c6e37ba41f8100c384c27e029e843237364c602d30d475e5"
 URL = f"https://api.nuget.org/v3-flatcontainer/python/{VERSION}/python.{VERSION}.nupkg"
-LICENSES = ("@mapbox/vector-tile", "@mapbox/point-geometry", "pbf", "protocol-buffers-schema",
-            "@fontsource-variable/vazirmatn", "react", "react-dom", "scheduler", "lucide-react",
-            "leaflet", "flag-icons")
+LICENSES = (
+    "@mapbox/vector-tile",
+    "@mapbox/point-geometry",
+    "pbf",
+    "protocol-buffers-schema",
+    "@fontsource-variable/vazirmatn",
+    "react",
+    "react-dom",
+    "scheduler",
+    "lucide-react",
+    "leaflet",
+    "flag-icons",
+)
 
 
 def download_runtime():
@@ -27,6 +38,23 @@ def download_runtime():
     if hashlib.sha256(destination.read_bytes()).hexdigest() != RUNTIME_SHA256:
         raise ValueError(f"Unexpected Python runtime checksum for {destination}")
     return destination
+
+
+def qt_file(name):
+    if not name.startswith("PySide6/"):
+        return True
+    part = name[8:]
+    modules = ("Core", "Gui", "Widgets", "OpenGL", "OpenGLWidgets")
+    return (
+        part in {"plugins/platforms/qwindows.dll", "pyside6.abi3.dll"}
+        or part.endswith(".py")
+        and "/" not in part
+        or part in {"Qt" + m + ".pyd" for m in modules}
+        or part in {"Qt6" + m + ".dll" for m in modules}
+        or "/" not in part
+        and "140" in part
+        and part.endswith(".dll")
+    )
 
 
 def bundle(output, runtime, wheels):
@@ -44,7 +72,11 @@ def bundle(output, runtime, wheels):
             for name in package.namelist():
                 # PMTiles also ships standalone Unix commands and a top-level
                 # test package. Only its Python library is used in this app.
-                if file.name.startswith("pmtiles-") and (".data/scripts/" in name or name.startswith("test/")):
+                if file.name.startswith("pmtiles-") and (
+                    ".data/scripts/" in name or name.startswith("test/")
+                ):
+                    continue
+                if not qt_file(name):
                     continue
                 if ".data/" in name:
                     raise ValueError("This wheel requires a platform install step: " + file.name)
@@ -61,24 +93,71 @@ def bundle(output, runtime, wheels):
         if not license_file.exists():
             license_file = license_file.with_suffix(".txt")
         write("licenses/" + module.replace("/", "-") + ".txt", license_file.read_bytes())
+    for name in ("Qt.txt", "LGPL-3", "GPL-3"):
+        write("licenses/" + name, (ROOT / "docs/desktop" / name).read_bytes())
+    write("BankTasvir.exe", (OUT / "BankTasvir.exe").read_bytes())
+    write("desktop.py", (ROOT / "desktop.py").read_bytes())
+    write(
+        "Software-render.cmd",
+        '@echo off\r\nsetlocal\r\nset BANK_SOFTWARE=1\r\n"%~dp0BankTasvir.exe"\r\n',
+    )
     write("main.py", (ROOT / "main.py").read_bytes())
     write("Guide-FA.txt", (ROOT / "README.md").read_text(encoding="utf-8").encode("utf-8-sig"))
-    write("Start-BankTasvir.cmd", (ROOT / "Start-BankTasvir.cmd").read_text(encoding="ascii").replace("\n", "\r\n"))
+    write(
+        "Start-BankTasvir.cmd",
+        (ROOT / "Start-BankTasvir.cmd").read_text(encoding="ascii").replace("\n", "\r\n"),
+    )
 
 
 def main():
     if not (ROOT / "bank/web/index.html").exists():
         sys.exit("Run npm ci and npm run build first.")
     OUT.mkdir(exist_ok=True)
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ziglang",
+            "cc",
+            "-target",
+            "x86_64-windows-gnu",
+            "-Os",
+            "-s",
+            "-Wl,--subsystem,windows",
+            str(ROOT / "tools/desktop.c"),
+            "-o",
+            str(OUT / "BankTasvir.exe"),
+            "-luser32",
+        ],
+        check=True,
+    )
     runtime = download_runtime()
     version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
     target = OUT / f"BankTasvir-v{version}-Windows-x64.zip"
     with tempfile.TemporaryDirectory(dir=OUT) as work:
         staging = Path(work)
-        subprocess.run([sys.executable, "-m", "pip", "download", "--disable-pip-version-check",
-                        "--only-binary=:all:", "--platform", "win_amd64", "--python-version", "3.13",
-                        "--require-hashes", "-r", str(ROOT / "tools/windows.lock"),
-                        "--dest", str(staging)], check=True)
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pip",
+                "download",
+                "--disable-pip-version-check",
+                "--only-binary=:all:",
+                "--find-links",
+                os.getenv("BANK_WHEELS", str(OUT)),
+                "--platform",
+                "win_amd64",
+                "--python-version",
+                "3.13",
+                "--require-hashes",
+                "-r",
+                str(ROOT / "tools/windows.lock"),
+                "--dest",
+                str(staging),
+            ],
+            check=True,
+        )
         with ZipFile(staging / target.name, "w", compression=ZIP_DEFLATED) as output:
             bundle(output, runtime, staging)
         with ZipFile(staging / target.name) as archive:
