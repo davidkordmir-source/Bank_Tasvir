@@ -1,3 +1,4 @@
+import {version} from '../../package.json';
 import {ReactNode, useEffect, useRef, useState} from 'react';
 import {ArrowUpLeft, Check, Copy, Folder, FolderOpen, ImageOff, LocateFixed, MapPin, RefreshCw, Star, X} from 'lucide-react';
 import {api, faDate, Filters, normalizeNumbers, num, Photo, Scan, size, sprite, Summary} from './model';
@@ -183,6 +184,7 @@ export function DetailDialog({photo, windows, toggle, saved, locate, close, pick
 
 export function Help({close}: {close: () => void}) {
   return <Dialog title="راهنمای بانک تصویر" close={close}>
+    <p>نسخهٔ برنامه <bdi dir="ltr">v{version}</bdi></p>
     <h3>افزودن آرشیو</h3>
     <p>از «افزودن پوشه» برای معرفی مسیر GeoTIFFها استفاده کنید. در بررسی مجدد فقط فایل‌های تازه یا تغییریافته خوانده می‌شوند. آرشیو نمونه مستقل است.</p>
     <h3>جست‌وجوی جغرافیایی</h3>

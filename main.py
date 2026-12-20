@@ -6,11 +6,13 @@ from pathlib import Path
 
 os.environ["PROJ_NETWORK"] = "OFF"
 
+from bank import __version__
 from bank.server import LocalServer, WEB
 
 
 def main():
     parser = argparse.ArgumentParser(description="Bank Tasvir offline GeoTIFF catalog")
+    parser.add_argument("--version", action="version", version=f"Bank Tasvir {__version__}")
     parser.add_argument("--data", type=Path, default=Path(os.getenv("LOCALAPPDATA", Path.home())) / "BankTasvir")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true")
@@ -20,7 +22,7 @@ def main():
         parser.error("Build the UI with npm run build first.")
     with LocalServer(args.data, args.port) as server:
         url = f"http://127.0.0.1:{server.server_port}/"
-        print(f"Bank Tasvir | {url}\nKeep this window open. Press Ctrl+C to exit.", flush=True)
+        print(f"Bank Tasvir {__version__} | {url}\nKeep this window open. Press Ctrl+C to exit.", flush=True)
         if not args.no_browser:
             threading.Timer(0.5, webbrowser.open, args=(url,)).start()
         try:

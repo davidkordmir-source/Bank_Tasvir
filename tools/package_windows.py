@@ -1,6 +1,7 @@
 """Build a self-contained x64 Windows distribution after building the web UI."""
 
 import hashlib
+import json
 import subprocess
 import sys
 import tempfile
@@ -63,7 +64,8 @@ def main():
         sys.exit("Run npm ci and npm run build first.")
     OUT.mkdir(exist_ok=True)
     runtime = download_runtime()
-    target = OUT / "BankTasvir-Windows-x64.zip"
+    version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+    target = OUT / f"BankTasvir-v{version}-Windows-x64.zip"
     with tempfile.TemporaryDirectory(dir=OUT) as work:
         staging = Path(work)
         subprocess.run([sys.executable, "-m", "pip", "download", "--disable-pip-version-check",
@@ -76,7 +78,12 @@ def main():
             if bad := archive.testzip():
                 raise ValueError("Invalid archive entry: " + bad)
         (staging / target.name).replace(target)
+    with target.open("rb") as stream:
+        checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+    manifest = target.with_suffix(".zip.sha256")
+    manifest.write_text(f"{checksum}  {target.name}\n", encoding="ascii", newline="\n")
     print(target)
+    print(manifest)
 
 
 if __name__ == "__main__":

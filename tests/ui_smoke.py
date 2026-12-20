@@ -41,6 +41,10 @@ def check(url, folder):
         page.goto(url)
         expect(page.locator("html")).to_have_attribute("dir", "rtl")
         expect(page.locator("article")).to_have_count(12)
+        page.locator("button.help").click()
+        version = json.loads((ROOT / "package.json").read_text())["version"]
+        expect(page.locator("dialog")).to_contain_text(f"v{version}")
+        page.keyboard.press("Escape")
         page.locator("button.add").click()
         page.locator("#folder").fill(str(folder))
         page.get_by_text("شروع فهرست‌سازی").click()
