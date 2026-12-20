@@ -2,10 +2,14 @@ import {useEffect, useRef, useState} from 'react';
 import {Check, ChevronDown, Crosshair, Layers, Maximize, Minus, Minimize, Plus, Scan, X} from 'lucide-react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import {addLinework, relief, world} from './atlas';
+import {Shapes} from './Shapes';
+import type {Project} from './Analysis';
 import {api, Bounds, Group, num, Photo, sprite} from './model';
 
 type Props = {
   query: string;
+  onProject: (project:Project) => void;
   bbox: string;
   project?: GeoJSON.Geometry;
   destination: Bounds | null;
@@ -18,8 +22,7 @@ type Props = {
   onOpen: (id: number) => void;
   onError: (message: string) => void;
 };
-const world: L.LatLngBoundsExpression = [[-90,-180],[90,180]];
-const bases = {satellite: 'ماهواره‌ای', terrain: 'ناهمواری‌ها', political: 'مرز کشورها'};
+const bases = {terrain: 'نقشهٔ طبیعی', satellite: 'ماهواره‌ای', political: 'مرز کشورها'};
 type Base = keyof typeof bases;
 const center = (g: Group): L.LatLngTuple => [g.lat, g.lon];
 const clampLon = (x: number) => Math.max(-180, Math.min(180, x));
@@ -91,15 +94,20 @@ function markerIcon(group: Group, photos: boolean, below: boolean) {
 type Places = GeoJSON.FeatureCollection<GeoJSON.Geometry, {
   name: string; x: number; y: number; rank: number; iso: string;
 }>;
-function drawLabels(map: L.Map, places: Places, labels: L.LayerGroup, groups: Group[]) {
+type Town = [number,number,string,number];
+function drawLabels(map: L.Map, places: Places, labels: L.LayerGroup, groups: Group[], towns: Town[]) {
   labels.clearLayers();
   const zoom = map.getZoom();
   const used: L.Point[] = [];
   const pins = groups.map(group => map.latLngToContainerPoint(center(group)));
   const visible = map.getBounds().pad(.1);
+  const size = map.getSize();
+  const obstructsControl = (pos:L.Point) => pos.x < 42 || pos.x > size.x-42 || pos.y < 6 ||
+    pos.y > size.y-27 || (pos.x < 98 && pos.y < 230) || (pos.x > size.x-200 && pos.y < 110) ||
+    (pos.x < 230 && pos.y > size.y-65);
   const maxRank = zoom < 1.7 ? 2 : zoom < 2.5 ? 3 : zoom < 4 ? 4 : 7;
   for (const {properties: place} of places.features) {
-    if (place.rank > maxRank || !visible.contains([place.y, place.x])) continue;
+    if (zoom > 6.5 || place.rank > maxRank || !visible.contains([place.y, place.x])) continue;
     const pos = map.latLngToContainerPoint([place.y,place.x]);
     const obstructed = pins.some(pin => {
       if (Math.abs(pos.x - pin.x) > 50) return false;
@@ -112,7 +120,7 @@ function drawLabels(map: L.Map, places: Places, labels: L.LayerGroup, groups: Gr
       return false;
     });
     if (obstructed) continue;
-    if (pos.y < 12 || pos.y > map.getSize().y - 24) continue;
+    if (obstructsControl(pos)) continue;
     if (used.some(p => Math.abs(pos.x - p.x) < 85 && Math.abs(pos.y - p.y) < 28)) continue;
     used.push(pos);
     const label = document.createElement('span');
@@ -122,15 +130,26 @@ function drawLabels(map: L.Map, places: Places, labels: L.LayerGroup, groups: Gr
       interactive: false, keyboard: false, pane: 'shadowPane',
     }).addTo(labels);
   }
+  if (zoom < 3.5) return;
+  for (const [x,y,name,minZoom] of towns) {
+    if (minZoom > zoom+.5 || !visible.contains([y,x])) continue;
+    const pos = map.latLngToContainerPoint([y,x]);
+    if (obstructsControl(pos) || pins.some(pin => Math.abs(pos.x-pin.x)<80 && Math.abs(pos.y-pin.y)<65) ||
+        used.some(p => Math.abs(pos.x-p.x)<85 && Math.abs(pos.y-p.y)<24)) continue;
+    used.push(pos);
+    const node = document.createElement('span');
+    node.textContent = name;
+    L.marker([y,x], {interactive:false, keyboard:false, pane:'shadowPane',
+      icon:L.divIcon({className:'town-name',html:node,iconAnchor:[50,4],iconSize:[100,25]})}).addTo(labels);
+  }
 }
 
 export function AtlasMap(props: Props) {
   const element = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
-  const image = useRef<L.ImageOverlay | null>(null);
   const groupRef = useRef<Group[]>([]);
   const redrawLabels = useRef(() => {});
-  const [base, setBase] = useState<Base>('satellite');
+  const [base, setBase] = useState<Base>('terrain');
   const [layers, setLayers] = useState(false);
   const [draw, setDraw] = useState(false);
   const coords = useRef<HTMLSpanElement>(null);
@@ -145,15 +164,15 @@ export function AtlasMap(props: Props) {
     });
     mapRef.current = map;
     resetMap(map);
-    image.current = L.imageOverlay('/data/bmng.jpg', world, {className: 'earth'}).addTo(map);
+    const removeLinework = addLinework(map, () => callbacks.current.onError('مرزهای محلی بارگذاری نشد.'));
     const labelGroup = L.layerGroup().addTo(map);
-    fetch('/data/map.json').then(r => r.json()).then((places: Places) => {
+    Promise.all([
+      fetch('/data/map.json').then(r => r.json() as Promise<Places>),
+      fetch('/atlas/cities.json').then(r => r.json() as Promise<Town[]>),
+    ]).then(([places,towns]) => {
       if (map !== mapRef.current) return;
-      L.geoJSON(places, {interactive: false,
-        style: {color: '#cde6e7', weight: .7, opacity: .43, fillColor: '#7397a8', fillOpacity: .13},
-      }).addTo(map);
       places.features.sort((a,b) => a.properties.rank - b.properties.rank);
-      redrawLabels.current = () => drawLabels(map, places, labelGroup, groupRef.current);
+      redrawLabels.current = () => drawLabels(map, places, labelGroup, groupRef.current,towns);
       redrawLabels.current();
     }).catch(() => callbacks.current.onError('نقشهٔ محلی بارگذاری نشد.'));
     const updateCoordinates = ({lat, lng}: L.LatLng) => {
@@ -171,11 +190,13 @@ export function AtlasMap(props: Props) {
       if (wasHome) resetMap(map);
     });
     observer.observe(element.current!);
-    return () => { observer.disconnect(); map.remove(); mapRef.current = null; };
+    return () => { observer.disconnect(); removeLinework(); map.remove(); mapRef.current = null; };
   }, []);
 
   useEffect(() => {
-    image.current?.setUrl(base === 'terrain' ? '/data/shadedrelief.jpg' : '/data/bmng.jpg');
+    const layer = base === 'satellite' ? L.imageOverlay('/data/bmng.jpg', world, {className:'earth'}) : relief();
+    layer.addTo(mapRef.current!);
+    return () => {layer.remove();};
   }, [base]);
 
   useEffect(() => {
@@ -318,6 +339,7 @@ export function AtlasMap(props: Props) {
         </button>
       </div>
     </div>
+    <Shapes map={mapRef} useArea={props.onProject} picking={props.picking}/>
     <div className="layer-switcher" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setLayers(false); }}>
       <button onClick={() => setLayers(!layers)}><Layers size={17}/>{bases[base]}<ChevronDown size={14}/></button>
       {layers && <div className="menu">{(Object.keys(bases) as Base[]).map(key =>
@@ -326,6 +348,6 @@ export function AtlasMap(props: Props) {
     {draw && <div className="draw-message">روی نقشه بکشید تا محدوده انتخاب شود <button onClick={() => setDraw(false)}><X size={15}/></button></div>}
     {props.picking && <div className="draw-message">موقعیت تصویر را روی نقشه انتخاب کنید <button onClick={() => props.onPick()}><X size={15}/></button></div>}
     <span ref={coords} dir="ltr" className="coordinates"/>
-    <span className="attribution" dir="ltr">Natural Earth · NASA</span>
+    <span className="attribution" dir="ltr">Natural Earth{base === 'satellite' ? ' · NASA' : ''}</span>
   </section>;
 }

@@ -9,18 +9,19 @@ import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from zipfile import ZipFile
 from urllib.parse import parse_qsl, urlsplit
 
 import shapely
 from rasterio.errors import RasterioError
 
-from . import analysis, catalog
+from . import analysis, catalog, shapes
 from .compare import compare
 from .geo import DATA, Atlas, Previews
 from .scan import Scanner
 
 WEB = Path(__file__).parent / "web"
-ASSETS = {"map.json", "bmng.jpg", "shadedrelief.jpg", "examples.png"}
+ASSETS = {"map.json", "bmng.jpg", "examples.png"}
 EXPORT_FIELDS = ["name", "path", "country", "region", "lon", "lat", "west", "south", "east",
               "north", "crs", "resolution", "width", "height", "bands", "size", "date",
               "favorite", "manual", "error"]
@@ -95,18 +96,26 @@ class LocalServer(ThreadingHTTPServer):
         self.previews = Previews(directory)
         self.projects = {}
         self.project_lock = threading.Lock()
+        self.shape_worker = threading.BoundedSemaphore(1)
+        self.tiles = ZipFile(DATA / "atlas.zip")
         self.scanner = Scanner(self.database, self.atlas)
         super().__init__(("127.0.0.1", port), Handler)
+
+    def server_close(self):
+        self.tiles.close()
+        super().server_close()
 
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def send(self, body, mime, status=200, cache=False):
+    def send(self, body, mime, status=200, cache=False, compressed=False):
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
+        if compressed:
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Cache-Control", "private, max-age=86400" if cache else "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
@@ -139,13 +148,35 @@ class Handler(BaseHTTPRequestHandler):
         if self.command == "POST":
             length = int(self.headers.get("Content-Length", 0))
             limit = 2**20 if path == "/api/project" else 65536
-            if self.headers.get("X-Bank-Tasvir") != "1" or not 1 <= length <= limit:
+            if self.headers.get("X-Bank-Tasvir") != "1":
+                return self.send_error(403)
+            if path == "/api/shape":
+                if not 1 <= length <= 12 * 1024**2:
+                    return self.json({"error": "حجم ورودی بیش از حد مجاز است."}, 413)
+                if not self.server.shape_worker.acquire(blocking=False):
+                    return self.json({"error": "خواندن لایهٔ دیگری در حال انجام است."}, 429)
+                try:
+                    layer, polygon = shapes.read_layer(json.loads(self.rfile.read(length)))
+                    if polygon is not None:
+                        layer["key"] = self.save_project(polygon)
+                    return self.json(layer)
+                finally:
+                    self.server.shape_worker.release()
+            if not 1 <= length <= limit:
                 return self.send_error(403)
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
                 raise ValueError("درخواست نامعتبر است.")
             return self.json(self.modify(path, body))
 
+        if path.startswith("/atlas/"):
+            # Index lookups only. No catalog connection or source TIFF access.
+            name = path.removeprefix("/atlas/")
+            if name not in self.server.tiles.NameToInfo:
+                return self.send_error(404)
+            is_json = name.endswith(".json")
+            return self.send(self.server.tiles.read(name), "application/json" if is_json else "image/webp",
+                             cache=True, compressed=is_json)
         if path == "/api/status":
             return self.json({**self.server.scanner.snapshot(), "windows": os.name == "nt"})
         if path.startswith("/api/"):
@@ -204,16 +235,19 @@ class Handler(BaseHTTPRequestHandler):
             if region.area:  # A click on coincident markers is a point search.
                 return region
 
+    def save_project(self, region):
+        key = secrets.token_hex(16)
+        with self.server.project_lock:
+            projects = self.server.projects
+            if len(projects) >= 16:
+                projects.pop(next(iter(projects)))
+            projects[key] = region
+        return key
+
     def modify(self, path, body):
         if path == "/api/project":
             region = analysis.project(body)
-            key = secrets.token_hex(16)
-            with self.server.project_lock:
-                projects = self.server.projects
-                if len(projects) >= 16:
-                    projects.pop(next(iter(projects)))
-                projects[key] = region
-            return dict(key=key, geometry=shapely.geometry.mapping(region))
+            return dict(key=self.save_project(region), geometry=shapely.geometry.mapping(region))
         if path == "/api/compare":
             with catalog.connection(self.server.database) as db:
                 rows = [get_image(db, int(body[key])) for key in ("before", "after")]

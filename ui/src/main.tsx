@@ -98,6 +98,13 @@ function App() {
       ] : null);
     }
   }
+  function loadProject(p: Project) {
+    update({bbox:'',view:'all'});
+    setProject(p);
+    setHiddenMap(false);
+    setExpanded(false);
+    setSort('best');
+  }
   function changeArchive(value: boolean) {
     localStorage.setItem('bank-archive', value ? 'demo' : 'local');
     setDemo(value);
@@ -254,7 +261,7 @@ function App() {
       </div>
     </aside>
     <main className={expanded ? 'expanded' : hiddenMap ? 'no-map' : ''}>
-      {demo !== undefined && <AtlasMap query={query} bbox={filters.bbox} project={project?.geometry} focus={focus} expanded={expanded}
+      {demo !== undefined && <AtlasMap query={query} onProject={loadProject} bbox={filters.bbox} project={project?.geometry} focus={focus} expanded={expanded}
         destination={destination} picking={!!pickFor} onPick={latlng => {
           setPoint(latlng && [Number(latlng.lat.toFixed(7)), Number(latlng.lng.toFixed(7))]);
           setDetail(pickFor);
@@ -267,12 +274,7 @@ function App() {
         {running && <button className="scan-state" onClick={() => setDialog('import')}><RefreshCw className="spin" size={15}/>
           در حال بررسی پوشه‌ • {num(scan.scanned)} تصویر <span>جزئیات و توقف</span></button>}
         <AnalysisBar area={area} demo={!!demo} pair={pair} clear={() => setPair([])} show={setDialog}
-          error={setNotice} load={p => {
-            update({bbox:'',view:'all'});
-            setProject(p);
-            setHiddenMap(false);
-            setSort('best');
-          }}/>
+          error={setNotice} load={loadProject}/>
         <div className="toolbar">
           <div className="collection-title">
             <h2>{title}</h2><span>{num(result?.count ?? 0)} تصویر</span>

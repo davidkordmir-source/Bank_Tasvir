@@ -3,6 +3,7 @@ import L from 'leaflet';
 import {ChevronsLeftRight, FileUp, MapPinned, SplitSquareHorizontal, X} from 'lucide-react';
 import {api, Bounds, faDate, num, Photo} from './model';
 import {Dialog} from './Dialogs';
+import {relief} from './atlas';
 
 export type Project = {key: string; geometry: GeoJSON.Geometry};
 const percent = (n: number) => n > 0 && n < .01 ? 'کمتر از ۰٫۰۱٪'
@@ -134,7 +135,7 @@ function GapMap({result}: {result: Gaps}) {
   const node = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const map = L.map(node.current!, {crs: L.CRS.EPSG4326, zoomSnap: 0, maxZoom: 21, attributionControl:false});
-    L.imageOverlay('/data/bmng.jpg', [[-90,-180],[90,180]], {opacity:.6}).addTo(map);
+    relief().setOpacity(.6).addTo(map);
     const bounds = L.latLngBounds([]);
     for (const {kind, geometry, percent: share} of result.sections) {
       if (!geometry) continue;

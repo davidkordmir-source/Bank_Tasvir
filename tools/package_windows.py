@@ -47,7 +47,7 @@ def bundle(output, runtime, wheels):
                     write("runtime/Lib/site-packages/" + name, package.read(name))
     for folder in ("bank/data", "bank/web"):
         for path in sorted((ROOT / folder).rglob("*")):
-            if path.is_file():
+            if path.is_file() and path.name != "shadedrelief.jpg":
                 write(path.relative_to(ROOT).as_posix(), path.read_bytes())
     for path in sorted((ROOT / "bank").glob("*.py")):
         write("bank/" + path.name, path.read_bytes())

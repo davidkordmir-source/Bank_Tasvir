@@ -14,6 +14,8 @@ from rasterio.transform import from_bounds
 from rasterio.warp import transform_bounds
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from test_layers import archive, fixture
 
 
 def fixtures(folder):
@@ -30,6 +32,42 @@ def fixtures(folder):
                 ds.update_tags(TIFFTAG_DATETIME=f"{year}:03:01 00:00:00")
 
 
+def check_layers(page, folder):
+    files = fixture("line",3857)
+    for name,raw in files.items():
+        (folder/name).write_bytes(raw)
+    (folder/"area.zip").write_bytes(archive(fixture("polygon",32639)))
+    before = digest(folder)
+    page.locator(".shape-button").click()
+    picker = page.get_by_label("فایل‌های شیپ")
+    picker.set_input_files([folder/f for f in files if not f.endswith(".prj")])
+    expect(page.locator(".shape-panel [role=alert]")).to_contain_text(".prj")
+    picker.set_input_files([folder/f for f in files])
+    expect(page.locator(".shape-row")).to_contain_text("3857")
+    expect(page.get_by_text("محدودهٔ تحلیل",exact=True)).to_have_count(0)
+    checkbox = page.locator(".shape-row input")
+    checkbox.uncheck()
+    expect(checkbox).not_to_be_checked()
+    checkbox.check()
+    page.get_by_title("زوم به گسترهٔ لایه").click()
+    expect(page.locator(".shape-panel")).to_have_count(0)
+    page.locator(".shape-button").click()
+    picker.set_input_files(folder/"area.zip")
+    expect(page.locator(".shape-row")).to_have_count(2)
+    expect(page.locator(".shape-row").last).to_contain_text("32639")
+    page.get_by_text("محدودهٔ تحلیل",exact=True).click()
+    expect(page.locator(".metrics")).to_have_count(2)
+    expect(page.locator(".metrics").first).to_contain_text("۱۰۰٪")
+    expect(page.get_by_label("مرتب‌سازی")).to_have_value("best")
+    page.get_by_title("حذف محدودیت‌ها").click()
+    page.locator(".shape-button").click()
+    page.get_by_title("حذف لایه از نقشه").first.click()
+    page.get_by_title("حذف لایه از نقشه").click()
+    expect(page.locator(".shape-row")).to_have_count(0)
+    page.get_by_label("بستن لایه‌ها").click()
+    assert digest(folder) == before
+
+
 def check(url, folder):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
@@ -38,6 +76,8 @@ def check(url, folder):
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         page.on("request", lambda req: errors.append(req.url) if req.url.startswith("http") and
                 not req.url.startswith(url) else None)
+        tiles = []
+        page.on("response", lambda r: tiles.append(r.url) if "/atlas/" in r.url and r.ok else None)
         page.goto(url)
         expect(page.locator("html")).to_have_attribute("dir", "rtl")
         expect(page.locator("article")).to_have_count(12)
@@ -59,6 +99,12 @@ def check(url, folder):
         expect(page.get_by_label("مرتب‌سازی")).to_have_value("best")
         expect(page.locator(".metrics")).to_have_count(2)
         page.get_by_title("حذف محدودیت‌ها").click()
+        layers = folder.parent / "شیپ"
+        layers.mkdir()
+        check_layers(page,layers)
+        assert any("/atlas/r/5/" in tile for tile in tiles)
+        assert any("/atlas/v/5/" in tile for tile in tiles)
+        assert any("/atlas/v/0/" in tile for tile in tiles)
         project = {"type":"Polygon", "coordinates":[[[50,35],[52,35],[52,36],[50,36],[50,35]]]}
         page.locator('[type=file]').set_input_files({"name":"area.geojson", "mimeType":"application/json",
                                                       "buffer":json.dumps(project).encode()})

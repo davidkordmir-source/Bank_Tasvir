@@ -371,3 +371,33 @@ dd {text-align:left;overflow-wrap:anywhere}
   .browse {overflow:auto}
   .gallery {overflow:visible}
 }
+
+/* Offline relief and reference layers */
+.map .relief-tiles {filter:brightness(.78) saturate(1.2) contrast(1.07)}
+.political .map .relief-tiles {opacity:.18!important;filter:grayscale(1)}
+.map .town-name {font-size:12px;font-weight:600;color:#fff;text-align:center;text-shadow:0 1px 3px #051328,0 0 4px #051328}
+.town-name::before {content:'';display:block;margin:1px auto;width:5px;height:5px;background:#fff3b8;border-radius:50%;border:1px solid #394153}
+.town-name span {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.shape-control {position:absolute;top:68px;right:22px;z-index:498;font-size:12px}
+.shape-button,.shape-panel {background:#101a25f5;border:1px solid #485b6d91;border-radius:9px;box-shadow:0 4px 12px #0003}
+.shape-button {height:36px;padding:0 12px}
+.shape-button:hover,.shape-button[aria-expanded=true],.shape-row button:hover {color:var(--mint)}
+.shape-panel {position:absolute;top:0;right:0;width:min(310px, calc(100vw - 66px));max-height:calc(100dvh - 190px);overflow:auto;padding:12px}
+.atlas:has(.shape-panel) {container-type:size}
+.shape-panel {max-height:calc(100cqh - 78px)}
+.shape-panel p {color:#c0cedb;line-height:1.9;margin:6px 0}
+.shape-panel p[role=alert] {color:#ffb2aa}
+.shape-heading,.shape-row>div,.shape-row label {display:flex;align-items:center;gap:8px}
+.shape-heading,.shape-row>div {justify-content:space-between}
+.shape-input {position:relative;display:block;text-align:center;border:1px dashed var(--mint);border-radius:8px;padding:7px;color:var(--mint)}
+.shape-input:focus-within {outline:2px solid white}
+.shape-input input {position:absolute;inset:0;height:100%;width:100%;opacity:0;cursor:pointer}
+.shape-row {border-top:1px solid #334457;padding:9px 0;margin-top:9px;overflow-wrap:anywhere}
+.shape-row small {color:var(--soft);font-size:11px}
+.shape-row input {width:16px;height:16px;accent-color:var(--mint)}
+.shape-row button {font-size:12px;padding:6px 3px}
+@media(max-width:690px) {
+  .shape-control {top:50px;right:10px}
+  .shape-panel {max-height:calc(100cqh - 56px)}
+  .shape-button {height:31px;font-size:11px}
+}
