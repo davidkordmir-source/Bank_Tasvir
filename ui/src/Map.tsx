@@ -20,7 +20,8 @@ type Props = {
   project?: GeoJSON.Geometry;
   destination: Bounds | null;
   picking: boolean;
-  onPick: (point?: L.LatLng) => void;
+  timePick:boolean;
+  onPick: (point?: L.LatLng,radius?:number) => void;
   focus: Photo | null;
   expanded: boolean;
   onExpand: () => void;
@@ -224,7 +225,7 @@ export function AtlasMap(props: Props) {
     if (!props.picking) return;
     const map = mapRef.current!;
     setDraw(false);
-    const select = (e: L.LeafletMouseEvent) => callbacks.current.onPick(e.latlng);
+    const select = (e: L.LeafletMouseEvent) => callbacks.current.onPick(e.latlng, Math.max(.0001,Math.min(.04,(map.getBounds().getEast()-map.getBounds().getWest())*.18)));
     const cancel = (e: KeyboardEvent) => {if (e.key === 'Escape') callbacks.current.onPick();};
     map.on('click', select);
     document.addEventListener('keydown', cancel);
@@ -370,7 +371,7 @@ export function AtlasMap(props: Props) {
     </div>
     {configure && <PlanetDialog current={planet} problem={problem} windows={props.windows} close={()=>setConfigure(false)}/>}
     {draw && <div className="draw-message">روی نقشه بکشید تا محدوده انتخاب شود <button onClick={() => setDraw(false)}><X size={15}/></button></div>}
-    {props.picking && <div className="draw-message">موقعیت تصویر را روی نقشه انتخاب کنید <button onClick={() => props.onPick()}><X size={15}/></button></div>}
+    {props.picking && <div className="draw-message">{props.timePick?'برای ماشین زمان یک نقطه روی نقشه بزنید':'موقعیت تصویر را روی نقشه انتخاب کنید'} <button onClick={() => props.onPick()}><X size={15}/></button></div>}
     <span ref={coords} dir="ltr" className="coordinates"/>
     {detail ? <>
       <span className="street-status" role="status">{detail}</span>

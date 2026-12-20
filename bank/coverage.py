@@ -130,7 +130,7 @@ def explicit_mask(flags):
     return not flags or (MaskFlags.per_dataset in flags and MaskFlags.alpha not in flags)
 
 
-def valid_samples(ds, bands, alpha, rows, cols, cancel):
+def valid_samples(ds, bands, alpha, rows, cols, cancel, channels=None):
     top, left = int(rows.min()), int(cols.min())
     window = Window(left, top, int(cols.max())-left+1, int(rows.max())-top+1)
     positions = (rows-top, cols-left)
@@ -142,6 +142,8 @@ def valid_samples(ds, bands, alpha, rows, cols, cancel):
         if band in alpha:
             good &= values > 0
             continue
+        if channels is not None:
+            channels.append(values)
         # GDAL can give precedence to a dataset mask over NoData or alpha.
         # Intersect the independent criteria rather than losing one of them.
         if explicit_mask(ds.mask_flag_enums[band-1]):

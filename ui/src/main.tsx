@@ -6,6 +6,7 @@ import {
   Menu, PanelRightClose, Plus, RefreshCw, Search, SlidersHorizontal, Star, X,
 } from 'lucide-react';
 import {AnalysisBar, CardAnalysis, CompareDialog, GapDialog, Project} from './Analysis';
+import {ChangeDialog, Place, PlanDialog, TimeDialog} from './Observations';
 import {DistrictTree, Saved} from './Districts';
 import {AtlasMap} from './Map';
 import {DetailDialog, Favorite, FilterDialog, Help, ImportDialog, Preview} from './Dialogs';
@@ -64,10 +65,12 @@ function App() {
   const [hiddenMap, setHiddenMap] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [list, setList] = useState(false);
-  const [dialog, setDialog] = useState<'import'|'filter'|'help'|'gaps'|'compare'|''>('');
+  const [dialog, setDialog] = useState<'import'|'filter'|'help'|'gaps'|'compare'|'plan'|'change'|'time'|''>('');
   const [detail, setDetail] = useState<Photo | null>(null);
   const [focus, setFocus] = useState<Photo | null>(null);
   const [destination, setDestination] = useState<Bounds | null>(null);
+  const [timePick,setTimePick]=useState(false);
+  const [place,setPlace]=useState<Place>();
   const [pickFor, setPickFor] = useState<Photo | null>(null);
   const [point, setPoint] = useState<[number,number]>();
   const [exportOpen, setExportOpen] = useState(false);
@@ -122,6 +125,7 @@ function App() {
   function changeArchive(value: boolean) {
     localStorage.setItem('bank-archive', value ? 'demo' : 'local');
     setDemo(value);
+    setTimePick(false);
     setPair([]);
     setSort('recent');
     update(initial);
@@ -278,7 +282,15 @@ function App() {
     </aside>
     <main className={expanded ? 'expanded' : hiddenMap ? 'no-map' : ''}>
       {demo !== undefined && <AtlasMap windows={!!scan?.windows} categories={{items:summary?.districts ?? [],saved}} query={query} onProject={loadProject} bbox={filters.bbox} project={project?.geometry} focus={focus} expanded={expanded}
-        destination={destination} picking={!!pickFor} onPick={latlng => {
+        destination={destination} picking={!!pickFor||timePick} timePick={timePick} onPick={(latlng,radius) => {
+          if(timePick) {
+            setTimePick(false);
+            if(latlng && radius) {
+              setPlace({lat:latlng.lat,lon:latlng.lng,radius});
+              setDialog('time');
+            }
+            return;
+          }
           setPoint(latlng && [Number(latlng.lat.toFixed(7)), Number(latlng.lng.toFixed(7))]);
           setDetail(pickFor);
           setPickFor(null);
@@ -289,7 +301,10 @@ function App() {
       <div className="browse">
         {running && <button className="scan-state" onClick={() => setDialog('import')}><RefreshCw className="spin" size={15}/>
           در حال بررسی پوشه‌ • {num(scan.scanned)} تصویر <span>جزئیات و توقف</span></button>}
-        <AnalysisBar area={area} demo={!!demo} pair={pair} clear={() => setPair([])} show={setDialog}
+        <AnalysisBar area={area} demo={!!demo} pair={pair} clear={() => setPair([])} show={name=>{
+            if(name==='time'){setHiddenMap(false);setTimePick(true);}
+            else setDialog(name);
+          }}
           error={setNotice} load={loadProject}/>
         <div className="toolbar">
           <div className="collection-title">
@@ -354,7 +369,10 @@ function App() {
       cancel={() => api('cancel',{}).catch(showError)} close={() => setDialog('')}/>}
     {dialog === 'filter' && <FilterDialog filters={filters} demo={!!demo} roots={summary?.roots ?? []}
       apply={({from,to,bands,root_id}) => update({from,to,bands,root_id})} close={() => setDialog('')}/>}
-    {dialog === 'gaps' && <GapDialog query={query} close={() => setDialog('')}/>}
+    {dialog==='time' && place && <TimeDialog place={place} close={()=>setDialog('')}/>}
+    {dialog==='change' && <ChangeDialog pair={pair} compare={()=>setDialog('compare')} close={()=>setDialog('')}/>}
+    {dialog==='plan' && <PlanDialog query={query} close={()=>setDialog('')}/>}
+    {dialog === 'gaps'  && <GapDialog query={query} close={() => setDialog('')}/>}
     {dialog === 'compare' && <CompareDialog pair={pair} close={() => setDialog('')}/>}
     {dialog === 'help' && <Help close={() => setDialog('')}/>}
     {detail && <DetailDialog photo={detail} windows={!!scan?.windows} toggle={toggle} point={point}

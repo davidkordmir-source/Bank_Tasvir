@@ -11,7 +11,7 @@ from . import analysis, districts
 PAGE_SIZE = 24
 FIELDS = ("name", "path", "size", "mtime", "date", "width", "height", "bands", "dtype", "crs",
           "resolution", "lon", "lat", "west", "south", "east", "north", "country", "region",
-          "iso", "error", "manual", "root_id", "seen", "sample", "date_source", "outline")
+          "iso", "error", "manual", "root_id", "seen", "sample", "date_source", "outline", "acquired")
 SORTS = {"recent": "date DESC, id DESC", "oldest": "date, id",
          "size": "size DESC, id", "name": "name COLLATE NOCASE, id"}
 
@@ -26,8 +26,10 @@ CREATE TABLE IF NOT EXISTS images (
     width INTEGER, height INTEGER, bands INTEGER, dtype TEXT, crs TEXT, resolution REAL,
     lon REAL, lat REAL, west REAL, south REAL, east REAL, north REAL,
     country TEXT, region TEXT, iso TEXT, error TEXT, manual INTEGER,
-    seen INTEGER, sample INTEGER, favorite INTEGER DEFAULT 0, date_source TEXT, outline TEXT
+    seen INTEGER, sample INTEGER, favorite INTEGER DEFAULT 0, date_source TEXT, outline TEXT, acquired TEXT
 );
+CREATE INDEX IF NOT EXISTS no_position ON images(id)
+    WHERE root_id>0 AND (west IS NULL OR manual=1 OR crs IS NULL OR crs='');
 CREATE INDEX IF NOT EXISTS geography ON images(country,region);
 CREATE INDEX IF NOT EXISTS dates ON images(date);
 CREATE INDEX IF NOT EXISTS source ON images(root_id);
@@ -104,7 +106,7 @@ def initialize(path, atlas):
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
         columns = {r["name"] for r in db.execute("PRAGMA table_info(images)")}
-        for name in ("date_source", "outline"):
+        for name in ("date_source", "outline", "acquired"):
             if name not in columns:
                 db.execute(f"ALTER TABLE images ADD COLUMN {name} TEXT")
         seed_examples(db, atlas)

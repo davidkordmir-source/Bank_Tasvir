@@ -79,11 +79,32 @@ def footprint(dataset):
                 resolution=pixel_distance(lons[0], lats[0], lons[1], lats[1]))
 
 
+def acquisition_date(ds):
+    """Only explicit capture dates. TIFFTAG_DATETIME can mean last edit."""
+    tags = {k.upper(): v for k,v in ds.tags().items()}
+    originals = [tags.get("EXIF_DATETIMEORIGINAL")]
+    if "EXIF" in ds.tag_namespaces():
+        originals.append(ds.tags(ns="EXIF").get("EXIF_DateTimeOriginal"))
+    dates = set()
+    for value in [tags.get(k) for k in ("DATE_ACQUIRED","ACQUISITION_DATE","ACQUISITIONDATETIME",
+                                         "ACQUISITION_DATETIME","SENSING_TIME")] + originals:
+        if not value:
+            continue
+        try:
+            stamp = value.strip()
+            moment = (datetime.strptime(stamp, "%Y:%m:%d %H:%M:%S") if stamp[4:5] == ":"
+                      else datetime.fromisoformat(stamp))
+            dates.add(moment.date().isoformat())
+        except ValueError:
+            continue
+    return dates.pop() if len(dates)==1 else ""
+
+
 def image_metadata(path, atlas):
-    meta = {}
+    meta = {"acquired": ""}
     try:
         with rasterio.open(path, driver="GTiff") as ds:
-            meta.update(width=ds.width, height=ds.height, bands=ds.count,
+            meta.update(acquired=acquisition_date(ds), width=ds.width, height=ds.height, bands=ds.count,
                         dtype=ds.dtypes[0], crs=ds.crs.to_string() if ds.crs else "")
             if stamp := ds.tags().get("TIFFTAG_DATETIME"):
                 try:

@@ -464,3 +464,24 @@ aside:has(.districts) .country-tree {min-height:72px}
   .layer-switcher .planet-button {font-size:10px;padding:0 7px;gap:4px}
   .street-credit {max-width:calc(100% - 8px)}
 }
+.job-progress,.time-ends {display:flex;align-items:center;gap:12px;justify-content:space-between;color:var(--soft);font-size:13px}
+.job-progress {padding:12px}
+.time-grid {display:grid;grid-template-columns:minmax(0,1.85fr) minmax(0,1fr);gap:16px;margin-top:14px;font-size:13px}
+.time-frame {aspect-ratio:321/201;position:relative;border-radius:10px;overflow:hidden;background:repeating-conic-gradient(#223342 0 25%,#1a2834 0 50%) 0 / 20px 20px;margin-bottom:10px}
+.time-frame img {display:block;width:100%;height:100%;image-rendering:pixelated}
+.time-frame i {position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:17px;height:17px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 2px #092537,inset 0 0 0 1px #092537}
+.time-list {max-height:48dvh;overflow:auto;padding-inline:4px}
+.time-list section {border-top:1px solid var(--line);padding:10px 0}
+.time-list h3 {font-size:13px;margin-bottom:8px}
+.time-list button {display:flex;width:100%;gap:8px;justify-content:space-between;border-radius:6px;padding:10px;font-size:13px;text-align:start}
+.time-list button:hover,.time-list button[aria-pressed=true] {background:#173c40;color:var(--mint)}
+.time-list small {flex-shrink:0}
+.time-grid bdi,.choices {overflow-wrap:anywhere}
+.review-map {height:clamp(255px,42dvh,500px);margin:12px 0 3px}
+.change-layer {image-rendering:pixelated}
+.dialog-content label.plan-check {display:flex;align-items:center;gap:8px;margin:12px 0}
+.dialog-content .plan-check input {margin:0;width:17px;height:17px;flex-shrink:0}
+.plan-summary {margin-top:14px;color:#d4e1ed;font-size:14px}
+.plan-summary strong,.change-count {color:var(--mint)}
+.choices {padding-inline-start:24px;font-size:13px;line-height:2.2}
+@media(max-width:720px){.time-grid {grid-template-columns:1fr}.time-list {max-height:30dvh}.time-ends {flex-wrap:wrap}.draw-message {white-space:normal;width:max-content;max-width:95%}}

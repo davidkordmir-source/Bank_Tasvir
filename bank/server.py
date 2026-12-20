@@ -16,7 +16,7 @@ from urllib.parse import parse_qsl, urlsplit
 import shapely
 from rasterio.errors import RasterioError
 
-from . import analysis, catalog, coverage, districts, planet, shapes
+from . import analysis, catalog, coverage, districts, observations, planet, shapes
 from .compare import compare
 from .geo import DATA, Atlas, Previews
 from .scan import Scanner
@@ -283,13 +283,13 @@ class Handler(BaseHTTPRequestHandler):
             projects[key] = region
         return key
 
-    def measure(self, body, cancel):
+    def measure(self, body, path):
         token = body.get("ticket")
         if not isinstance(token, str) or not 1 <= len(token) <= 64:
             raise ValueError("شناسهٔ سنجش نامعتبر است.")
         jobs = self.server.coverage_jobs
         with self.server.coverage_lock:
-            if cancel:
+            if path.endswith("/cancel"):
                 if token in jobs:
                     jobs[token].set()
                 return {"cancelled": token in jobs}
@@ -298,6 +298,17 @@ class Handler(BaseHTTPRequestHandler):
             event = jobs[token] = threading.Event()
         try:
             with catalog.connection(self.server.database) as db:
+                budget = observations.Budget(event)
+                if path == "/api/history":
+                    return observations.history(db,body,budget)
+                if path == "/api/scene":
+                    return observations.scene(get_image(db,body["id"]),body,budget)
+                if path == "/api/changes":
+                    rows = [get_image(db,body[key]) for key in ("before","after")]
+                    return observations.changes(rows,body,budget)
+                if path == "/api/plan":
+                    params = dict(parse_qsl(body["query"]))
+                    return observations.plan_cover(db,params,self.region(params),body,budget)
                 row = get_image(db, int(body["id"]))
             region = self.region(body)
             result = coverage.estimate(row, region, event)
@@ -310,8 +321,8 @@ class Handler(BaseHTTPRequestHandler):
                 jobs.pop(token, None)
 
     def modify(self, path, body):
-        if path in {"/api/coverage", "/api/coverage/cancel"}:
-            return self.measure(body, path.endswith("/cancel"))
+        if path in {"/api/coverage", "/api/coverage/cancel", "/api/history", "/api/scene", "/api/changes", "/api/plan"}:
+            return self.measure(body,path)
         if path == "/api/planet":
             return self.server.planet.select(body["path"])
         if path == "/api/planet/choose":

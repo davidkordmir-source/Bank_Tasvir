@@ -14,7 +14,7 @@ from test_districts import WEST, EAST, districts_zip, fixtures, image
 
 
 @contextmanager
-def launch(browser, catalog):
+def launch(browser, catalog, *, offline_start=False):
     process = subprocess.Popen([sys.executable,"main.py","--no-browser","--port","0","--data",str(catalog)],
                                cwd=ROOT, stdout=subprocess.PIPE, text=True)
     try:
@@ -25,7 +25,18 @@ def launch(browser, catalog):
         page.on("request",lambda req: errors.append(req.url) if req.url.startswith("http") and
                 not req.url.startswith(url) else None)
         page.on("request",lambda req: reads.append(req.url) if req.url.endswith("/api/coverage") else None)
+        if offline_start:
+            page.set_viewport_size({"width":1440,"height":1000})
+            page.context.set_offline(True)
+            def loopback(route):
+                if route.request.url.startswith(url.rstrip("/")+"/"):
+                    route.fulfill(response=route.fetch())
+                else:
+                    route.abort()
+            page.route("**/*",loopback)
         page.goto(url)
+        if offline_start:
+            assert not page.evaluate("navigator.onLine")
         yield page, reads
         assert not errors, errors
         page.close()

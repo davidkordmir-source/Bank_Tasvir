@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import L from 'leaflet';
-import {ChevronsLeftRight, FileUp, MapPinned, SplitSquareHorizontal, X} from 'lucide-react';
+import {Clock3, Layers, Blend, ChevronsLeftRight, FileUp, MapPinned, SplitSquareHorizontal, X} from 'lucide-react';
 import {api, Bounds, faDate, num, Measurement, Photo} from './model';
 import {Dialog} from './Dialogs';
 import {addStreets} from './streets';
@@ -113,7 +113,7 @@ export function CardAnalysis({photo, area, pair, toggle, selection}: {
 
 export function AnalysisBar({area, demo, pair, clear, load, show, error}: {
   area: boolean; demo: boolean; pair: Photo[]; clear: () => void;
-  load: (p: Project) => void; show: (name: 'gaps'|'compare') => void; error: (msg: string) => void;
+  load: (p: Project) => void; show: (name: 'gaps'|'compare'|'time'|'plan'|'change') => void; error: (msg: string) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -139,6 +139,11 @@ export function AnalysisBar({area, demo, pair, clear, load, show, error}: {
       <MapPinned size={16}/> نقشهٔ کمبود آرشیو</button>
     {!demo && <button disabled={pair.length !== 2} onClick={() => show('compare')}>
       <SplitSquareHorizontal size={16}/> قبل و بعد ({num(pair.length)} از ۲)</button>}
+    {!demo && <>
+      <button onClick={()=>show('time')}><Clock3 size={16}/> ماشین زمان محله</button>
+      <button disabled={pair.length!==2} onClick={()=>show('change')} title="دو تصویر برای مقایسه انتخاب کنید"><Blend size={16}/> نقشهٔ تغییرات</button>
+      <button disabled={!area} onClick={()=>show('plan')} title="کادر یا چندضلعی انتخاب کنید"><Layers size={16}/> پوشش بیشتر با عکس کمتر</button>
+    </>}
     {!!pair.length && <button onClick={clear} title="پاک کردن انتخاب مقایسه"><X size={16}/> پاک کردن</button>}
   </div>;
 }

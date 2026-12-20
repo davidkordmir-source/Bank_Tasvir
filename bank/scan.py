@@ -103,10 +103,10 @@ class Scanner:
                 except (OSError, OverflowError, ValueError) as exc:
                     record_failure(exc)
                     continue
-                old = db.execute("SELECT id,mtime,size,error,date_source,manual FROM images WHERE path=?",
+                old = db.execute("SELECT id,mtime,size,error,date_source,acquired,manual FROM images WHERE path=?",
                                  (str(path),)).fetchone()
                 # Refresh legacy metadata once, preserving manual points.
-                if (old and (old["date_source"] or old["manual"]) and
+                if (old and ((old["date_source"] and old["acquired"] is not None) or old["manual"]) and
                         old["mtime"] == info.st_mtime_ns and old["size"] == info.st_size):
                     known.append((stamp, old["id"]))
                     skipped += 1
