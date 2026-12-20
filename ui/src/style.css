@@ -449,3 +449,18 @@ aside:has(.districts) .country-tree {min-height:72px}
   .atlas:has(.street-credit) .coordinates {display:none}
   .layer-switcher .menu {max-height:26vh}
 }
+.layer-switcher {display:flex;gap:7px}
+.layer-switcher .planet-button {color:#ffdfb4;font-size:12px;gap:6px}
+.layer-switcher .planet-button.enabled,.planet-info b,.planet-download a {color:var(--mint)}
+.planet-download,.planet-info {padding:10px 14px;border:1px solid #395368;border-radius:9px;background:#152330;font-size:13px}
+.planet-info bdi {display:block;overflow-wrap:anywhere}
+.planet-download summary {cursor:pointer}
+.planet-download a {text-decoration:underline;text-underline-offset:4px}
+.planet-download p:last-child {margin-bottom:0}
+.dialog-content .planet-download p,.dialog-content .planet-info p {margin:6px 0}
+.dialog-content form+small {display:block;margin-top:12px;color:var(--soft)}
+@media(max-width:570px) {
+  .layer-switcher .planet-button span {display:none}
+  .layer-switcher .planet-button {font-size:10px;padding:0 7px;gap:4px}
+  .street-credit {max-width:calc(100% - 8px)}
+}

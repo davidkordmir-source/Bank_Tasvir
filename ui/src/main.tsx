@@ -277,7 +277,7 @@ function App() {
       </div>
     </aside>
     <main className={expanded ? 'expanded' : hiddenMap ? 'no-map' : ''}>
-      {demo !== undefined && <AtlasMap categories={{items:summary?.districts ?? [],saved}} query={query} onProject={loadProject} bbox={filters.bbox} project={project?.geometry} focus={focus} expanded={expanded}
+      {demo !== undefined && <AtlasMap windows={!!scan?.windows} categories={{items:summary?.districts ?? [],saved}} query={query} onProject={loadProject} bbox={filters.bbox} project={project?.geometry} focus={focus} expanded={expanded}
         destination={destination} picking={!!pickFor} onPick={latlng => {
           setPoint(latlng && [Number(latlng.lat.toFixed(7)), Number(latlng.lng.toFixed(7))]);
           setDetail(pickFor);

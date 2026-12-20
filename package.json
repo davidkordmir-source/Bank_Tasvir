@@ -1,6 +1,6 @@
 {
   "name": "bank-tasvir",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,9 +8,11 @@
   },
   "dependencies": {
     "@fontsource-variable/vazirmatn": "5.3.1",
+    "@mapbox/vector-tile": "3.0.0",
     "flag-icons": "7.5.0",
     "leaflet": "1.9.4",
     "lucide-react": "0.560.0",
+    "pbf": "5.2.1",
     "react": "19.2.6",
     "react-dom": "19.2.6"
   },

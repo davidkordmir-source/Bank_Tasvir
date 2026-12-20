@@ -14,7 +14,8 @@ OUT = ROOT / "build"
 VERSION = "3.13.17"
 RUNTIME_SHA256 = "dce409744b088f94c6e37ba41f8100c384c27e029e843237364c602d30d475e5"
 URL = f"https://api.nuget.org/v3-flatcontainer/python/{VERSION}/python.{VERSION}.nupkg"
-LICENSES = ("@fontsource-variable/vazirmatn", "react", "react-dom", "scheduler", "lucide-react",
+LICENSES = ("@mapbox/vector-tile", "@mapbox/point-geometry", "pbf", "protocol-buffers-schema",
+            "@fontsource-variable/vazirmatn", "react", "react-dom", "scheduler", "lucide-react",
             "leaflet", "flag-icons")
 
 
@@ -41,6 +42,10 @@ def bundle(output, runtime, wheels):
     for file in sorted(wheels.glob("*.whl")):
         with ZipFile(file) as package:
             for name in package.namelist():
+                # PMTiles also ships standalone Unix commands and a top-level
+                # test package. Only its Python library is used in this app.
+                if file.name.startswith("pmtiles-") and (".data/scripts/" in name or name.startswith("test/")):
+                    continue
                 if ".data/" in name:
                     raise ValueError("This wheel requires a platform install step: " + file.name)
                 if not name.endswith("/"):
@@ -53,6 +58,8 @@ def bundle(output, runtime, wheels):
         write("bank/" + path.name, path.read_bytes())
     for module in LICENSES:
         license_file = ROOT / "node_modules" / module / "LICENSE"
+        if not license_file.exists():
+            license_file = license_file.with_suffix(".txt")
         write("licenses/" + module.replace("/", "-") + ".txt", license_file.read_bytes())
     write("main.py", (ROOT / "main.py").read_bytes())
     write("Guide-FA.txt", (ROOT / "README.md").read_text(encoding="utf-8").encode("utf-8-sig"))

@@ -1,11 +1,12 @@
 import L from 'leaflet';
+import {drawWorld,loadWorld,Planet} from './planet';
 
 export const NEAR = 7.5;
 type Point = [number,number];
 export type Pack = {id:string; title:string; ring:Point[]};
 type Feature = [number,string,number[][]];
-type Caption = {text:string; kind:number; x:number; y:number; angle:number; span:number};
-type View = {width:number; height:number; zoom:number; origin:L.Point; scale:number};
+export type Caption = {text:string; kind:number; x:number; y:number; angle:number; span:number};
+export type View = {width:number; height:number; zoom:number; origin:L.Point; scale:number};
 type Context = CanvasRenderingContext2D;
 const font = '"Vazirmatn Variable", Tahoma, sans-serif';
 
@@ -75,6 +76,7 @@ function captions(ctx:Context, labels:Caption[], {width,height,zoom}:View) {
     for (const c of cells) occupied.add(c);
     used.add(text);
     ctx.save();
+    ctx.direction=/[\u0590-\u08ff]/u.test(text)?'rtl':'ltr';
     ctx.translate(x,y);
     ctx.rotate(angle);
     ctx.strokeStyle='#faf9f4';
@@ -154,13 +156,14 @@ function paint(ctx:Context,frame:View,pack:Pack,tiles:Feature[][]) {
 
 // Draw at the actual fractional zoom and display density. Tile coordinates and
 // the AOI, archive and Shapefile layers all use Leaflet's EPSG:4326 projection.
-export function addStreets(map:L.Map, ready:(maps:Pack[])=>void, status:(text:string)=>void) {
+export function addStreets(map:L.Map, ready:(maps:Pack[],world:Planet | undefined,warning:string)=>void, status:(text:string)=>void) {
   const pane=map.createPane('streets');
   pane.style.zIndex='370';
   pane.style.pointerEvents='none';
   const canvas=L.DomUtil.create('canvas','leaflet-zoom-animated street-canvas',pane);
   const ctx=canvas.getContext('2d')!;
   let packs:Pack[]=[], broken=false, closed=false;
+  let planet:Planet|undefined;
   let pending:AbortController|undefined;
   let last:L.LatLng|undefined, lastZoom=0;
   const cache=new Map<string,Feature[]>();
@@ -193,10 +196,12 @@ export function addStreets(map:L.Map, ready:(maps:Pack[])=>void, status:(text:st
     if (last) L.DomUtil.setTransform(canvas,map.latLngToLayerPoint(last),map.getZoomScale(zoom,lastZoom));
     const frame={zoom,width,height,origin:map.latLngToContainerPoint([0,0]),scale:map.options.crs!.scale(zoom)/180};
     const active=packs.map(pack=>({pack,urls:tileNames(map.getBounds(),zoom,pack)})).filter(it=>it.urls.length);
+    let world:Awaited<ReturnType<typeof loadWorld>>=[];
     let layers:{pack:Pack;tiles:Feature[][]}[]=[];
     let failure=false;
     try {
-      layers=await Promise.all(active.map(async ({pack,urls})=>({
+      if(planet) world=await loadWorld(planet,map.getBounds(),zoom,request.signal);
+      if(!world.some(t=>t.bytes)) layers=await Promise.all(active.map(async ({pack,urls})=>({
         pack,tiles:await Promise.all(urls.map(url=>load(url,request.signal))),
       })));
     } catch {failure=true;}
@@ -209,7 +214,13 @@ export function addStreets(map:L.Map, ready:(maps:Pack[])=>void, status:(text:st
     ctx.scale(ratio,ratio);
     grid(ctx,frame);
     const visible:string[]=[];
+    delete canvas.dataset.roads;
+    delete canvas.dataset.buildings;
     try {
+      if (planet && world.some(t=>t.bytes)) {
+        captions(ctx,drawWorld(ctx,frame,world),frame);
+        visible.push(planet.full?'جهان':'برش محلی');
+      }
       for(const {pack,tiles} of layers.reverse()) {
         if(!tiles.some(tile=>tile.length)) continue;
         paint(ctx,frame,pack,tiles);
@@ -217,7 +228,7 @@ export function addStreets(map:L.Map, ready:(maps:Pack[])=>void, status:(text:st
       }
     } catch {failure=true;}
     canvas.dataset.zoom=String(zoom);
-    status(failure ? 'خطای خواندن نقشهٔ محلی' : visible.length ? 'خیابان‌ها · '+visible.join('، ')
+    status(failure ? 'خطای خواندن نقشه • فایل را دوباره بررسی کنید' : visible.length ? 'خیابان‌ها · '+visible.join('، ')
       : broken ? 'بستهٔ نقشه خوانده نشد' : 'جزئیات محلی این کادر موجود نیست');
   }
   function animate(e:L.ZoomAnimEvent) {
@@ -229,11 +240,21 @@ export function addStreets(map:L.Map, ready:(maps:Pack[])=>void, status:(text:st
   map.on('moveend resize',redraw);
   map.on('zoomanim',animate);
   void redraw();
-  fetch('/streets').then(r=>r.json()).then(data=>{
-    if(closed) return;
-    packs=data.maps;broken=!!data.errors;
-    ready(packs);
-    void redraw();
-  }).catch(()=>{if(!closed){broken=true;void redraw();}});
-  return ()=>{closed=true;pending?.abort();map.off('moveend resize',redraw);map.off('zoomanim',animate);canvas.remove();};
+  let generation=0;
+  function configure() {
+    const id=++generation;
+    fetch('/streets').then(r=>r.json()).then(data=>{
+      if(closed || generation!==id) return;
+      packs=data.maps;broken=!!data.errors;
+      planet=data.planet?.key ? data.planet : undefined;
+      ready(packs,planet,data.planet?.error||'');
+      void redraw();
+    }).catch(()=>{if(!closed && generation===id){broken=true;void redraw();}});
+  }
+  configure();
+  window.addEventListener('planet-change',configure);
+  return ()=>{
+    closed=true;pending?.abort();map.off('moveend resize',redraw);map.off('zoomanim',animate);
+    window.removeEventListener('planet-change',configure);canvas.remove();
+  };
 }

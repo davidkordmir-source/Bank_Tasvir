@@ -16,7 +16,7 @@ from urllib.parse import parse_qsl, urlsplit
 import shapely
 from rasterio.errors import RasterioError
 
-from . import analysis, catalog, coverage, districts, shapes
+from . import analysis, catalog, coverage, districts, planet, shapes
 from .compare import compare
 from .geo import DATA, Atlas, Previews
 from .scan import Scanner
@@ -102,6 +102,7 @@ class LocalServer(ThreadingHTTPServer):
         self.coverage_lock = threading.Lock()
         self.coverage_jobs = {}
         self.shape_worker = threading.BoundedSemaphore(1)
+        self.planet = planet.Planet(directory)
         self.streets = Streets(directory)
         self.tiles = ZipFile(DATA / "atlas.zip")
         self.scanner = Scanner(self.database, self.atlas)
@@ -124,6 +125,7 @@ class Handler(BaseHTTPRequestHandler):
         if compressed:
             self.send_header("Content-Encoding", "gzip")
         self.send_header("Cache-Control", "private, max-age=86400" if cache else "no-store")
+        self.send_header("X-DNS-Prefetch-Control", "off")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; "
@@ -182,8 +184,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("درخواست نامعتبر است.")
             return self.json(self.modify(path, body))
 
+        if path.startswith("/planet/"):
+            _,_,key,z,x,y = path.split("/")
+            tile = self.server.planet.tile(key,int(z),int(x),int(y))
+            if tile is None:
+                return self.send(b"","application/octet-stream",204)
+            return self.send(tile,"application/vnd.mapbox-vector-tile",cache=True)
         if path == "/streets":
-            return self.json(dict(maps=self.server.streets.maps,errors=self.server.streets.errors))
+            return self.json(dict(maps=self.server.streets.maps,errors=self.server.streets.errors,planet=self.server.planet.info()))
         if path.startswith("/streets/"):
             _,_,key,name = path.split("/",3)
             return self.send(self.server.streets.tile(key,name), "application/json", cache=True)
@@ -304,6 +312,10 @@ class Handler(BaseHTTPRequestHandler):
     def modify(self, path, body):
         if path in {"/api/coverage", "/api/coverage/cancel"}:
             return self.measure(body, path.endswith("/cancel"))
+        if path == "/api/planet":
+            return self.server.planet.select(body["path"])
+        if path == "/api/planet/choose":
+            return {"path":planet.choose()}
         if path == "/api/districts":
             with self.server.project_lock:
                 layer = self.server.layers.get(body.get("key"))
