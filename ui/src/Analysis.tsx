@@ -1,11 +1,11 @@
 import {useEffect, useRef, useState} from 'react';
 import L from 'leaflet';
 import {ChevronsLeftRight, FileUp, MapPinned, SplitSquareHorizontal, X} from 'lucide-react';
-import {api, Bounds, faDate, num, Photo} from './model';
+import {api, Bounds, faDate, num, Measurement, Photo} from './model';
 import {Dialog} from './Dialogs';
 import {relief} from './atlas';
 
-export type Project = {key: string; geometry: GeoJSON.Geometry};
+export type Project = {key: string; path?:string; geometry: GeoJSON.Geometry};
 const percent = (n: number) => n > 0 && n < .01 ? 'کمتر از ۰٫۰۱٪'
   : n < 99.99999999 && n > 99.99 ? 'بیش از ۹۹٫۹۹٪' : num(n) + '٪';
 
@@ -16,10 +16,6 @@ function dateLabel(photo: Photo) {
   return source + ' • ' + faDate(photo.date);
 }
 
-type Measurement = {
-  geometric:number; valid:number; samples:number; bands:number[];
-  mask:boolean; nodata:boolean; alpha:boolean;
-};
 type Selection = {project:string; bbox:string};
 type Request = {ticket:string; controller:AbortController};
 
@@ -32,7 +28,9 @@ function Coverage({photo, selection}: {photo:Photo; selection:Selection}) {
   const current = useRef<Request | null>(null);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
-  const [result,setResult] = useState<Measurement>();
+  const [fresh,setResult] = useState<Measurement>();
+  const cached = photo.measurement?.project === selection.project ? photo.measurement : undefined;
+  const result = fresh ?? (!busy && !error ? cached : undefined);
   useEffect(() => () => {
     if (current.current) cancelMeasurement(current.current);
   }, []);
@@ -78,6 +76,7 @@ function Coverage({photo, selection}: {photo:Photo; selection:Selection}) {
     {busy && <small role="status">در حال خواندن نمونه‌های تصویر…</small>}
     {error && <small role="alert">{error}</small>}
     {result && <>
+      {result === cached && <small>آخرین سنجش ثبت‌شدهٔ همین محدوده • {new Date(result.measured*1000).toLocaleString('fa-IR')}</small>}
       <small>برآورد از کل محدوده با {num(result.samples)} نقطهٔ نمونه</small>
       <small>{criteria || 'طبق دادهٔ ثبت‌شده، بدون ماسک یا NoData'}</small>
       <details>

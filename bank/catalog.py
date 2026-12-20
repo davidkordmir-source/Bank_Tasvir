@@ -1,11 +1,12 @@
 """Persistent catalog. A source folder with ID 0 isolates the synthetic examples."""
 
+import json
 import math
 import sqlite3
 from contextlib import contextmanager
 from datetime import date, timedelta
 
-from . import analysis
+from . import analysis, districts
 
 PAGE_SIZE = 24
 FIELDS = ("name", "path", "size", "mtime", "date", "width", "height", "bands", "dtype", "crs",
@@ -51,6 +52,7 @@ CREATE TRIGGER IF NOT EXISTS update_bounds AFTER UPDATE OF west ON images BEGIN
     {PARTS}
 END;
 """
+SCHEMA += districts.SCHEMA
 UPSERT = f"""
     INSERT INTO images({','.join(FIELDS)}) VALUES({','.join('?' for _ in FIELDS)})
     ON CONFLICT(path) DO UPDATE SET {','.join(f'{key}=excluded.{key}' for key in FIELDS)}
@@ -58,7 +60,9 @@ UPSERT = f"""
 
 
 def save_images(db, rows):
+    rows = list(rows)
     db.executemany(UPSERT, (tuple(row.get(field) for field in FIELDS) for row in rows))
+    districts.refresh(db, rows)
 
 
 def seed_examples(db, atlas):
@@ -118,7 +122,7 @@ def summary(db, demo):
     roots = db.execute("""SELECT roots.*,count(images.id) count FROM roots
                           LEFT JOIN images ON roots.id=images.root_id
                           WHERE roots.id>0 GROUP BY roots.id""")
-    return dict(**counts, regions=list(map(dict, regions)), roots=list(map(dict, roots)))
+    return dict(**counts, districts=[] if demo else districts.listing(db), regions=list(map(dict, regions)), roots=list(map(dict, roots)))
 
 
 def parse_bounds(raw):
@@ -154,6 +158,9 @@ def criteria(params):
         clauses.append("bands=1")
     if params.get("bands") == "multi":
         clauses.append("bands>1")
+    if params.get("project","").startswith("district:"):
+        clauses.append("id IN (SELECT image_id FROM district_images WHERE district_id=?)")
+        values.append(int(params["project"].split(":")[1]))
     if params.get("_selected") is True:
         clauses.append("id IN (SELECT image_id FROM selected)")
     elif raw := params.get("bbox"):
@@ -179,6 +186,8 @@ def candidates(db, params, region, viewport=None):
 
 def select_area(db, params, region, *, viewport=None):
     """Materialize once per request so map, export and pagination agree."""
+    if params.get("project","").startswith("district:"):
+        return  # The persistent join already has geometric percentages.
     total = analysis.area(region)
     if total <= 0:
         raise ValueError("محدوده باید مساحت مثبت داشته باشد.")
@@ -193,10 +202,13 @@ def results(db, params):
     where, args = criteria(params)
     order = SORTS.get(params.get("sort"), SORTS["recent"])
     source = "images"
-    if params.get("_selected") is True:
+    if params.get("project","").startswith("district:"):
+        district_id = int(params["project"].split(":")[1])
+        source += f" JOIN district_images ON images.id=image_id AND district_id={district_id}"
+    elif params.get("_selected") is True:
         source += " JOIN selected ON images.id=selected.image_id"
-        if params.get("sort") == "best":
-            order = """round(coverage, 8) DESC, coalesce(resolution,0)<=0, resolution,
+    if source != "images" and params.get("sort") == "best":
+        order = """round(coverage, 8) DESC, coalesce(resolution,0)<=0, resolution,
                        CASE WHEN date_source='tiff' OR sample IS NOT NULL THEN date END DESC, id"""
     count = db.execute(f"SELECT count(*) FROM images WHERE {where}", args).fetchone()[0]
     pages = max(1, math.ceil(count / PAGE_SIZE))
@@ -206,6 +218,12 @@ def results(db, params):
     items = list(map(dict, records))
     for item in items:
         item["has_outline"] = bool(item.pop("outline"))
+        if params.get("project","").startswith("district:"):
+            stamp = params["project"].split(":")[2]
+            result = db.execute("SELECT result FROM measurements WHERE image_id=? AND signature=?",
+                                (item["id"],stamp)).fetchone()
+            if result:
+                item["measurement"] = dict(json.loads(result[0]), project=params["project"])
     return dict(count=count, page=page, pages=pages, items=items)
 
 

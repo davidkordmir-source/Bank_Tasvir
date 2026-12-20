@@ -146,7 +146,69 @@ def validate(parts):
     return [table[header+i*stride] != 42 for i in range(count)]
 
 
-def read_layer(files):
+class Names:
+    """Read only named scalar DBF fields by original record number, never memo files."""
+    def __init__(self, parts, indices):
+        self.raw = parts[".dbf"]
+        self.indices = indices
+        self.fields = {}
+        self.encoding = ""
+        self.start, self.stride = struct.unpack_from("<HH", self.raw, 8)
+        label = parts.get(".cpg", b"")[:100].decode("utf-8-sig", "replace").strip().lower()
+        if label in ("utf-8","utf8","65001"):
+            self.encoding = "utf-8"
+        elif label in ("1256","windows-1256","cp1256","ansi 1256"):
+            self.encoding = "cp1256"
+        elif label in ("iso-8859-6","iso8859-6"):
+            self.encoding = "iso8859-6"
+        elif not label:
+            try:
+                self.raw[self.start:].decode("utf-8")
+                self.encoding = "utf-8"
+            except UnicodeDecodeError:
+                if self.raw[29] == 0x7e:
+                    self.encoding = "cp1256"
+        # Unsupported text encoding must not prevent manual category naming.
+        if not self.encoding or (self.start-33)%32:
+            return
+        offset = 1
+        for pos in range(32,self.start-1,32):
+            width = self.raw[pos+16]
+            if offset+width > self.stride:
+                raise ValueError(INVALID)
+            if self.raw[pos+11] in b"CN" and len(self.fields)<256:
+                try:
+                    field = self.raw[pos:pos+11].split(b"\0")[0].decode(self.encoding).strip()
+                except UnicodeDecodeError:
+                    field = ""
+                if field and field not in self.fields:
+                    self.fields[field] = (offset,width)
+            offset += width
+
+    def value(self, field, i):
+        offset, width = self.fields[field]
+        start = self.start+self.stride*i+offset
+        try:
+            return self.raw[start:start+width].rstrip(b"\0 ").decode(self.encoding).strip()
+        except UnicodeDecodeError:
+            raise ValueError("رمزگذاری نام در DBF با فایل CPG سازگار نیست.") from None
+
+    def column(self, field):
+        if field not in self.fields:
+            raise ValueError("فیلد نام در جدول شیپ‌فایل یافت نشد.")
+        return [self.value(field,i) for i in self.indices]
+
+    def choices(self):
+        fields = []
+        for name in self.fields:
+            try:
+                fields.append(dict(name=name, sample=self.value(name,self.indices[0])[:80]))
+            except ValueError:
+                continue
+        return fields
+
+
+def read_layer(files, collect=None):
     try:
         parts = components(files)
         active = validate(parts)
@@ -160,10 +222,13 @@ def read_layer(files):
             except (ValueError, RasterioError):
                 raise ValueError("تعریف سیستم مختصات در .prj معتبر نیست.") from None
 
-            # Geometry only. Do not read attributes, paths, or external sidecars.
+            # Retain original IDs across null shapes and deleted DBF records.
             with shapefile.Reader(shp=io.BytesIO(parts[".shp"]), shx=io.BytesIO(parts[".shx"])) as reader:
-                geometries = [shape(feature.__geo_interface__) for feature in reader.iterShapes()
-                              if feature.shapeType and active[feature.oid]]
+                geometries, indices = [], []
+                for feature in reader.iterShapes():
+                    if feature.shapeType and active[feature.oid]:
+                        geometries.append(shape(feature.__geo_interface__))
+                        indices.append(feature.oid)
             if not geometries:
                 raise ValueError("لایهٔ انتخابی عارضه‌ای ندارد.")
             coords = shp.get_coordinates(geometries)
@@ -179,6 +244,10 @@ def read_layer(files):
         polygon = shapes[0].geom_type in ("Polygon", "MultiPolygon")
         # Preserve internal boundaries on screen. Only analysis uses the union.
         layer = dict(geometry=mapping(shp.GeometryCollection(shapes)), count=len(shapes), crs=crs.to_string())
+        if polygon and collect is not None:
+            table = Names(parts, indices)
+            layer.update(fields=table.choices(), encoding=table.encoding)
+            collect.append((shapes,table))
         return layer, shp.union_all(shapes) if polygon else None
     except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, binascii.Error, shapefile.ShapefileException,
             struct.error, UnicodeError, TypeError, KeyError, IndexError, OverflowError, OSError, EOFError,

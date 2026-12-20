@@ -1,5 +1,11 @@
 export type Bounds = [number, number, number, number];
+export type Measurement = {
+  geometric:number; valid:number; samples:number; bands:number[];
+  mask:boolean; nodata:boolean; alpha:boolean; measured:number;
+};
+export type District = {id:number; path:string; count:number};
 export type Photo = {
+  measurement?:Measurement & {project:string};
   id: number;
   root_id: number;
   path: string;
@@ -46,6 +52,7 @@ export type Region = { country: string; iso: string; region: string; count: numb
   w: number; s: number; e: number; n: number };
 export type Country = { name: string; iso: string; count: number; regions: Region[] };
 export type Summary = {
+  districts:District[];
   total: number;
   favorites: number;
   missing: number;

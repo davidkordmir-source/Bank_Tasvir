@@ -3,11 +3,13 @@ import {Check, ChevronDown, Crosshair, Layers, Maximize, Minus, Minimize, Plus, 
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {addLinework, relief, world} from './atlas';
+import type {Categories} from './Districts';
 import {Shapes} from './Shapes';
 import type {Project} from './Analysis';
 import {api, Bounds, Group, num, Photo, sprite} from './model';
 
 type Props = {
+  categories:Categories;
   query: string;
   onProject: (project:Project) => void;
   bbox: string;
@@ -339,7 +341,7 @@ export function AtlasMap(props: Props) {
         </button>
       </div>
     </div>
-    <Shapes map={mapRef} useArea={props.onProject} picking={props.picking}/>
+    <Shapes categories={props.categories} map={mapRef} useArea={props.onProject} picking={props.picking}/>
     <div className="layer-switcher" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setLayers(false); }}>
       <button onClick={() => setLayers(!layers)}><Layers size={17}/>{bases[base]}<ChevronDown size={14}/></button>
       {layers && <div className="menu">{(Object.keys(bases) as Base[]).map(key =>

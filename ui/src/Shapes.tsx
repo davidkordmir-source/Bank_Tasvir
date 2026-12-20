@@ -2,9 +2,10 @@ import {useEffect, useState} from 'react';
 import {FilePlus2, Focus, Scan, Trash2, X} from 'lucide-react';
 import L from 'leaflet';
 import {api, num} from './model';
+import {Categories, CreateDistricts, Names} from './Districts';
 import type {Project} from './Analysis';
 
-type Layer = {key?: string; geometry: GeoJSON.Geometry; count:number; crs:string};
+type Layer = Names & {key?: string; geometry: GeoJSON.Geometry; count:number; crs:string};
 type Overlay = Layer & {name:string; visible:boolean; layer:L.GeoJSON; color:string};
 const colors = ['#ffab40','#ed74ff','#81ffe4','#fff06d','#9bb8ff','#ff7793'];
 
@@ -17,9 +18,11 @@ function encode(file: File) {
   });
 }
 
-export function Shapes({map, useArea, picking}: {
+export function Shapes({map, useArea, picking, categories}: {
+  categories:Categories;
   map: React.RefObject<L.Map|null>; useArea: (project:Project) => void; picking:boolean;
 }) {
+  const [saving,setSaving] = useState<Overlay>();
   const [open,setOpen] = useState(false);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
@@ -90,7 +93,9 @@ export function Shapes({map, useArea, picking}: {
             o.layer.remove(); setOverlays(current => current.filter(item => item !== o));
           }}><Trash2 size={15}/></button>
         </div>
+        {o.key && <button className="create-districts" onClick={()=>setSaving(o)}>ساخت دسته از شیپ‌فایل</button>}
       </div>)}
     </div>}
+    {saving && <CreateDistricts layer={saving} categories={categories} close={()=>{setSaving(undefined);setOpen(false);}}/>}
   </div>;
 }

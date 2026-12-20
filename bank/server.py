@@ -7,6 +7,7 @@ import sqlite3
 import secrets
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zipfile import ZipFile
@@ -15,7 +16,7 @@ from urllib.parse import parse_qsl, urlsplit
 import shapely
 from rasterio.errors import RasterioError
 
-from . import analysis, catalog, coverage, shapes
+from . import analysis, catalog, coverage, districts, shapes
 from .compare import compare
 from .geo import DATA, Atlas, Previews
 from .scan import Scanner
@@ -95,6 +96,7 @@ class LocalServer(ThreadingHTTPServer):
         catalog.initialize(self.database, self.atlas)
         self.previews = Previews(directory)
         self.projects = {}
+        self.layers = {}
         self.project_lock = threading.Lock()
         self.coverage_lock = threading.Lock()
         self.coverage_jobs = {}
@@ -158,9 +160,15 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.server.shape_worker.acquire(blocking=False):
                     return self.json({"error": "خواندن لایهٔ دیگری در حال انجام است."}, 429)
                 try:
-                    layer, polygon = shapes.read_layer(json.loads(self.rfile.read(length)))
+                    collected = []
+                    layer, polygon = shapes.read_layer(json.loads(self.rfile.read(length)), collected)
                     if polygon is not None:
                         layer["key"] = self.save_project(polygon)
+                        with self.server.project_lock:
+                            layers = self.server.layers
+                            if len(layers) >= 6:
+                                layers.pop(next(iter(layers)))
+                            layers[layer["key"]] = collected[0]
                     return self.json(layer)
                 finally:
                     self.server.shape_worker.release()
@@ -183,11 +191,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({**self.server.scanner.snapshot(), "windows": os.name == "nt"})
         if path.startswith("/api/"):
             with catalog.connection(self.server.database) as db:
+                if path == "/api/district":
+                    return self.json(districts.project(db, int(params["id"])))
                 if path == "/api/summary":
                     return self.json(catalog.summary(db, params.get("demo") == "1"))
                 params.pop("_selected", None)
                 if path in {"/api/images", "/api/map", "/api/export", "/api/gaps"}:
-                    region = self.region(params)
+                    if params.get("project","").startswith("district:"):
+                        db.execute("BEGIN")
+                        region = districts.resolve(db, params["project"])
+                    else:
+                        region = self.region(params)
                     if path == "/api/gaps":
                         if region is None or analysis.area(region) <= 0:
                             raise ValueError("ابتدا محدوده‌ای با مساحت مثبت انتخاب کنید.")
@@ -228,6 +242,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def region(self, params):
         if key := params.get("project"):
+            if not isinstance(key, str):
+                raise ValueError("شناسهٔ محدوده نامعتبر است.")
+            if key.startswith("district:"):
+                with catalog.connection(self.server.database) as db:
+                    return districts.resolve(db, key)
             with self.server.project_lock:
                 if key not in self.server.projects:
                     raise ValueError("محدودهٔ پروژه را دوباره وارد کنید.")
@@ -264,7 +283,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             with catalog.connection(self.server.database) as db:
                 row = get_image(db, int(body["id"]))
-            return coverage.estimate(row, self.region(body), event)
+            region = self.region(body)
+            result = coverage.estimate(row, region, event)
+            result["measured"] = int(time.time())
+            with catalog.connection(self.server.database) as db:
+                districts.remember(db, row, region, result)
+            return result
         finally:
             with self.server.coverage_lock:
                 jobs.pop(token, None)
@@ -272,6 +296,13 @@ class Handler(BaseHTTPRequestHandler):
     def modify(self, path, body):
         if path in {"/api/coverage", "/api/coverage/cancel"}:
             return self.measure(body, path.endswith("/cancel"))
+        if path == "/api/districts":
+            with self.server.project_lock:
+                layer = self.server.layers.get(body.get("key"))
+            if layer is None:
+                raise ValueError("لایه دیگر در حافظه نیست. شیپ‌فایل را دوباره وارد کنید.")
+            with catalog.connection(self.server.database) as db:
+                return districts.create(db, layer, body)
         if path == "/api/project":
             region = analysis.project(body)
             return dict(key=self.save_project(region), geometry=shapely.geometry.mapping(region))

@@ -6,6 +6,7 @@ import {
   Menu, PanelRightClose, Plus, RefreshCw, Search, SlidersHorizontal, Star, X,
 } from 'lucide-react';
 import {AnalysisBar, CardAnalysis, CompareDialog, GapDialog, Project} from './Analysis';
+import {DistrictTree, Saved} from './Districts';
 import {AtlasMap} from './Map';
 import {DetailDialog, Favorite, FilterDialog, Help, ImportDialog, Preview} from './Dialogs';
 import {api, Bounds, Country, faDate, Filters, groupCountries, initial, normalizeNumbers, num, Photo, Results, Scan, size, sorts, Summary, views} from './model';
@@ -84,6 +85,7 @@ function App() {
     setFocus(null);
     if (patch.q !== undefined) setSearch(patch.q);
     if (patch.bbox !== undefined) {
+      if (patch.bbox !== filters.bbox) setResult(undefined);
       setProject(undefined);
       if (hasArea(patch.bbox)) setSort('best');
       else if (sort === 'best') setSort('recent');
@@ -104,6 +106,18 @@ function App() {
     setHiddenMap(false);
     setExpanded(false);
     setSort('best');
+  }
+  function openDistrict(p:Project) {
+    if (demo) changeArchive(false);
+    update(initial);
+    setResult(undefined);
+    loadProject(p);
+    setMobileMenu(false);
+    refresh();
+  }
+  function saved({first,count}:Saved) {
+    openDistrict(first);
+    setNotice(num(count) + ' دسته ذخیره شد. تصاویر با تقاطع هندسی در هر دسته دیده می‌شوند.');
   }
   function changeArchive(value: boolean) {
     localStorage.setItem('bank-archive', value ? 'demo' : 'local');
@@ -127,12 +141,12 @@ function App() {
     Promise.all([api<Summary>('summary', undefined, settings.signal),api<Scan>('status', undefined, settings.signal)])
       .then(([stats,status]) => {
         const mode = localStorage.getItem('bank-archive');
-        setDemo(mode ? mode === 'demo' : stats.roots.length === 0);
+        setDemo(mode ? mode === 'demo' : stats.roots.length === 0 && !stats.districts.length);
         setScan(status);
       }).catch(showError);
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { setMobileMenu(false); setExpanded(false); }
-      if (e.key === '/' && !document.querySelector('dialog') && document.activeElement !== input.current) {
+      if (e.key === '/' && !(e.target instanceof HTMLInputElement) && !document.querySelector('dialog') && document.activeElement !== input.current) {
         e.preventDefault();
         input.current?.focus();
       }
@@ -206,7 +220,7 @@ function App() {
   }
   const hasFilters = !!(filters.from || filters.to || filters.root_id || filters.bands);
   const active = area || hasFilters || filters.bbox || filters.q || filters.country || filters.view !== 'all';
-  const title = filters.region || filters.country || (filters.q ? 'نتایج جست‌وجو' : views[filters.view]);
+  const title = project?.path?.split(' / ').at(-1) || filters.region || filters.country || (filters.q ? 'نتایج جست‌وجو' : views[filters.view]);
   return <div className={'app' + (mobileMenu ? ' menu-open' : '')}>
     <header className="top">
       <div className="brand">
@@ -240,15 +254,17 @@ function App() {
         {(Object.keys(views) as Filters['view'][]).map(view => {
           const Icon = {all: Images, favorites: Star, missing: MapPinOff}[view];
           const count = view === 'all' ? summary?.total : summary?.[view];
-          return <button key={view} className={!filters.country && filters.view === view ? 'active' : ''}
+          return <button key={view} className={!project?.path && !filters.country && filters.view === view ? 'active' : ''}
             onClick={() => {update({...initial,view}); setMobileMenu(false);}}>
             <Icon size={18}/><span>{views[view]}</span><small>{num(count ?? 0)}</small>
           </button>;
         })}
       </section>
+      {!demo && <DistrictTree items={summary?.districts ?? []} current={project?.path}
+        choose={id=>api<Project>('district?id='+id).then(openDistrict).catch(showError)}/>}
       <div className="tree-title"><h2>مناطق جغرافیایی</h2><span>{num(countries.length)} کشور</span></div>
       <CountryTree countries={countries} filters={filters} choose={patch => {
-        update(patch); if (patch.region !== undefined) setMobileMenu(false);
+        update(project?.path ? {...patch,bbox:''} : patch); if (patch.region !== undefined) setMobileMenu(false);
       }}/>
       <div className="side-bottom">
         <button className="archive-mode" title={demo ? 'رفتن به آرشیو من' : 'دیدن نمونه‌های آزمایشی'}
@@ -261,7 +277,7 @@ function App() {
       </div>
     </aside>
     <main className={expanded ? 'expanded' : hiddenMap ? 'no-map' : ''}>
-      {demo !== undefined && <AtlasMap query={query} onProject={loadProject} bbox={filters.bbox} project={project?.geometry} focus={focus} expanded={expanded}
+      {demo !== undefined && <AtlasMap categories={{items:summary?.districts ?? [],saved}} query={query} onProject={loadProject} bbox={filters.bbox} project={project?.geometry} focus={focus} expanded={expanded}
         destination={destination} picking={!!pickFor} onPick={latlng => {
           setPoint(latlng && [Number(latlng.lat.toFixed(7)), Number(latlng.lng.toFixed(7))]);
           setDetail(pickFor);
@@ -295,6 +311,10 @@ function App() {
           </div>
         </div>
         <div ref={gallery} className="gallery">
+          {project?.path && <div className="district-banner">
+            <b>{project.path.split(' / ').join(' ← ')}</b>
+            عضویت بر اساس اشتراک مساحتی است. پیکسل‌های معتبر فقط با سنجش جداگانه بررسی می‌شوند.
+          </div>}
           {area && <p className="ranking">
             {sort === 'best' && 'اولویت با پوشش بیشتر، سپس پیکسل کوچک‌تر و در پایان تاریخ جدیدتر است. '}
             رتبه‌بندی و نقشهٔ کمبود براساس پوشش هندسی‌اند. زمان تغییر فایل در رتبه‌بندی لحاظ نمی‌شود.
