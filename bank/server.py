@@ -17,6 +17,7 @@ import shapely
 from rasterio.errors import RasterioError
 
 from . import analysis, catalog, coverage, districts, observations, planet, shapes
+from .change_jobs import ChangeJobs
 from .compare import compare
 from .geo import DATA, Atlas, Previews
 from .scan import Scanner
@@ -101,6 +102,7 @@ class LocalServer(ThreadingHTTPServer):
         self.project_lock = threading.Lock()
         self.coverage_lock = threading.Lock()
         self.coverage_jobs = {}
+        self.changes = ChangeJobs()
         self.shape_worker = threading.BoundedSemaphore(1)
         self.planet = planet.Planet(directory)
         self.streets = Streets(directory)
@@ -109,6 +111,7 @@ class LocalServer(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", port), Handler)
 
     def server_close(self):
+        self.changes.close()
         self.streets.close()
         self.tiles.close()
         super().server_close()
@@ -305,7 +308,7 @@ class Handler(BaseHTTPRequestHandler):
                     return observations.scene(get_image(db,body["id"]),body,budget)
                 if path == "/api/changes":
                     rows = [get_image(db,body[key]) for key in ("before","after")]
-                    return observations.changes(rows,body,budget)
+                    return self.server.changes.calculate(rows,body,event)
                 if path == "/api/plan":
                     params = dict(parse_qsl(body["query"]))
                     return observations.plan_cover(db,params,self.region(params),body,budget)
@@ -321,6 +324,18 @@ class Handler(BaseHTTPRequestHandler):
                 jobs.pop(token, None)
 
     def modify(self, path, body):
+        if path in {"/api/changes/start", "/api/changes/status", "/api/changes/cancel"}:
+            token = body.get("ticket")
+            if not isinstance(token,str) or not 1<=len(token)<=64:
+                raise ValueError("شناسهٔ پردازش نامعتبر است.")
+            jobs = self.server.changes
+            if path.endswith("/cancel"):
+                return jobs.cancel(token)
+            if path.endswith("/status"):
+                return jobs.status(token)
+            with catalog.connection(self.server.database) as db:
+                rows = [get_image(db,body[k]) for k in ("before","after")]
+            return jobs.start(token,rows,body)
         if path in {"/api/coverage", "/api/coverage/cancel", "/api/history", "/api/scene", "/api/changes", "/api/plan"}:
             return self.measure(body,path)
         if path == "/api/planet":

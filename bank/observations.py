@@ -36,8 +36,61 @@ class Budget:
         return self.cancel.is_set()
 
 
+class ChangePass:
+    """Advance a fixed, global sample grid without holding all source windows."""
+    def __init__(self, event, index, report):
+        self.event = event
+        self.index = index
+        self.report = report
+        self.progress("project")
+
+    def is_set(self):
+        return self.event.is_set()
+
+    def progress(self, phase, done=0, total=0):
+        cv.check_cancelled(self.event)
+        if self.report:
+            fraction = done / total if total else 0
+            self.report(dict(phase=phase,image=self.index+1,completed=done,windows=total,
+                             percent=int(47*(self.index+fraction))))
+
+    def project(self, ds, lon, lat):
+        # Keep the Python lists created by PROJ small, even for the detailed grid.
+        rows,cols = np.empty((2,len(lon)),dtype="int64")
+        inside = np.empty(len(lon),dtype=bool)
+        count = 0
+        for start in range(0,len(lon),16384):
+            cv.check_cancelled(self.event)
+            span = slice(start,start+16384)
+            r,c,inside[span] = cv.pixels(ds,lon[span],lat[span])
+            rows[count:count+len(r)] = r
+            cols[count:count+len(c)] = c
+            count += len(r)
+        return rows[:count],cols[:count],inside
+
+    def groups(self, order, edges, windows, cost):
+        # Source is kept open so GDAL's bounded block cache can reuse each
+        # decoded strip across adjacent subwindows. No unbounded split list.
+        capacity = min(64,cv.MAX_WINDOWS,cv.READ_BUDGET//cost)
+        start = done = 0
+        self.progress("read",0,windows)
+        while done < windows:
+            deadline = time.monotonic()+.15
+            stop = min(windows,done+capacity)
+            while done < stop:
+                cv.check_cancelled(self.event)
+                end = edges[done] if done < len(edges) else len(order)
+                yield order[start:end]
+                start = end
+                done += 1
+                if time.monotonic() >= deadline:
+                    break
+            self.progress("read",done,windows)
+
+
 def read(row, lon, lat, budget, rgb=False, require_mask=False):
     """Nearest native sample for each WGS84 point, preserving indexes across rasters."""
+    streaming = isinstance(budget,ChangePass)
     cv.check_cancelled(budget)
     if row["sample"] is not None or row["manual"] or row["error"] or not row["crs"]:
         raise ValueError(NO_POSITION)
@@ -68,26 +121,40 @@ def read(row, lon, lat, budget, rgb=False, require_mask=False):
             bh,bw = ds.block_shapes[bands[0]-1]
             cost = bh*bw*(sum(np.dtype(d).itemsize for d in ds.dtypes)+len(indexes))+cv.mask_block_bytes(ds)
             if cost > cv.MAX_BLOCK_BYTES:
+                if streaming:
+                    raise ValueError(f"یک بلوک داخلی تصویر یا ماسک ({bw}×{bh}) به بیش از ۱۶ MiB نیاز دارد. "
+                                     "از نسخه‌ای با کاشی‌های کوچک‌تر استفاده کنید.")
                 raise ValueError(TOO_LARGE)
-            rows,cols,inside = cv.pixels(ds,lon,lat)
+            rows,cols,inside = (budget.project if streaming else cv.pixels)(ds,lon,lat)
             pos = np.flatnonzero(inside)
             stride = math.ceil(ds.width/bw)*math.ceil(bw/cv.MAX_SIDE)
             ids = cv.subwindows(rows,bh)*stride + cv.subwindows(cols,bw)
             order = np.argsort(ids)
             edges = np.flatnonzero(np.diff(ids[order]))+1
             windows = len(edges)+int(bool(len(pos)))
-            if windows>cv.MAX_WINDOWS or windows*cost>min(budget.remaining,cv.READ_BUDGET):
-                raise ValueError(TOO_LARGE)
-            budget.remaining -= windows*cost
+            if streaming:
+                groups = budget.groups(order,edges,windows,cost)
+            else:
+                if windows>cv.MAX_WINDOWS or windows*cost>min(budget.remaining,cv.READ_BUDGET):
+                    raise ValueError(TOO_LARGE)
+                budget.remaining -= windows*cost
+                groups = np.split(order,edges) if windows else ()
             palette = None
             if rgb and ds.colorinterp[0]==ColorInterp.palette:
                 entries = ds.colormap(1)
                 palette = np.array([entries[i][:3] for i in range(len(entries))])
             byte = palette is not None or all(ds.dtypes[b-1]=="uint8" for b in bands)
-            for group in np.split(order,edges) if windows else ():
+            for group in groups:
                 locations = pos[group]
                 channels = [] if rgb else None
-                good[locations] = cv.valid_samples(ds,bands,alpha,rows[group],cols[group],budget,channels)
+                try:
+                    good[locations] = cv.valid_samples(ds,bands,alpha,rows[group],cols[group],budget,channels)
+                except (RasterioError,OSError) as exc:
+                    if streaming:
+                        r,c = rows[group[0]]//bh,cols[group[0]]//bw
+                        raise ValueError(f"خواندن بلوک ردیف {r+1} و ستون {c+1} یا ماسک آن شکست خورد. "
+                                         "سلامت فایل و دسترسی درایو را بررسی کنید.") from exc
+                    raise
                 if rgb:
                     if palette is not None:
                         colors[locations] = palette[channels[0]]
@@ -96,6 +163,10 @@ def read(row, lon, lat, budget, rgb=False, require_mask=False):
                         colors[locations] = np.abs(raw) if np.iscomplexobj(raw) else raw
         verify()
     except (RasterioError,OSError,OverflowError,TypeError,IndexError,KeyError) as exc:
+        if streaming:
+            if isinstance(exc,(FileNotFoundError,PermissionError)):
+                raise ValueError("فایل اصلی در دسترس نیست. مسیر و مجوز خواندن را بررسی کنید.") from exc
+            raise ValueError("باز کردن تصویر، ماسک یا اطلاعات مکانی ممکن نیست. سلامت فایل را بررسی کنید.") from exc
         raise ValueError(cv.UNAVAILABLE) from exc
     cv.check_cancelled(budget)
     return good, mask, colors, byte
@@ -187,12 +258,25 @@ def scene(row,body,budget):
     return dict(png=render(result,w,h),bounds=bounds,mask=result[1])
 
 
-def changes(rows,body,budget):
+def changes(rows,body,budget,report=None):
     view = [float(body.get(k,v)) for k,v in (("zoom",1),("x",.5),("y",.5))]
     bounds = common_view(rows,*view)
-    w,h = dimensions(bounds[2]-bounds[0],bounds[3]-bounds[1],448)
+    side = body.get("side",448)
+    if type(side) is not int or side not in (224,448,768):
+        raise ValueError("اندازهٔ شبکهٔ مقایسه نامعتبر است.")
+    w,h = dimensions(bounds[2]-bounds[0],bounds[3]-bounds[1],side)
     lon,lat = grid(bounds,w,h)
-    images = [read(row,lon,lat,budget,True) for row in rows]
+    images = []
+    for i,row in enumerate(rows):
+        stage = ChangePass(budget.cancel,i,report)
+        try:
+            images.append(read(row,lon,lat,stage,True))
+        except ValueError as error:
+            cv.check_cancelled(budget.cancel)
+            raise ValueError(f"تصویر {i+1} ({row['name']}) • {error}") from error
+    if report:
+        report(dict(phase="render",percent=94))
+    cv.check_cancelled(budget.cancel)
     common = images[0][0] & images[1][0]
     if not common.any():
         raise ValueError("در این کادر نمونهٔ معتبر مشترک یافت نشد.")
@@ -200,9 +284,14 @@ def changes(rows,body,budget):
     delta = np.abs(images[0][2]-images[1][2]).mean(axis=1)
     # 65535 marks unknown. Zero is an observed, unchanged sample.
     score = np.where(common,np.rint(delta),65535).astype("<u2")
+    previews = []
+    for im in images:
+        cv.check_cancelled(budget.cancel)
+        previews.append(render(im,w,h))
+    cv.check_cancelled(budget.cancel)
     return dict(bounds=bounds,width=w,height=h,common=int(common.sum()),
                 masks=[im[1] for im in images],byte=all(im[3] for im in images),
-                images=[render(im,w,h) for im in images],
+                images=previews,
                 scores=base64.b64encode(score.tobytes()).decode("ascii"))
 
 

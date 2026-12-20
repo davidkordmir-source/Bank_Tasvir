@@ -179,15 +179,81 @@ function highlight(delta:Delta,sensitivity:number) {
   return {url:c.toDataURL(),count,threshold};
 }
 
+type ChangeStatus = {
+  phase?:'waiting'|'project'|'read'|'render'; percent?:number;
+  image?:number; completed?:number; windows?:number; result?:Delta; error?:string;
+};
+type ChangeView={before:number;after:number;zoom:number;x:number;y:number;side:number};
+
+function useChangeMap({before,after,zoom,x,y,side}:ChangeView) {
+  const [state,update]=useState<ChangeStatus>({phase:'waiting'});
+  const [attempt,retry]=useState(0);
+  const cancel=useRef(()=>{});
+  useEffect(()=>{
+    const ticket=crypto.randomUUID();
+    let active=true,started=false,finished=false;
+    let timer:number|undefined;
+    const stop=()=>{
+      active=false;
+      window.clearTimeout(timer);
+      if(started && !finished) {
+        finished=true;
+        void api('changes/cancel',{ticket}).catch(()=>{});
+      }
+    };
+    cancel.current=()=>{
+      stop();
+      update({error:'پردازش لغو شد. انتخاب تصاویر و کادر حفظ شده‌اند.'});
+    };
+    async function poll(first=false) {
+      try {
+        const status=first
+          ? await api<ChangeStatus>('changes/start',{ticket,before,after,zoom,x,y,side})
+          : await api<ChangeStatus>('changes/status',{ticket});
+        started=true;
+        // If the user closed the dialog during registration, cancel the
+        // newly acknowledged ticket even though no poll will follow.
+        if(!active) return stop();
+        finished=!!(status.result||status.error);
+        update(status);
+        if(!finished) timer=window.setTimeout(()=>void poll(),first?75:200);
+      } catch(e) {
+        if(active) {
+          stop();
+          update({error:(e as Error).message});
+        }
+      }
+    }
+    update({phase:'waiting',percent:0});
+    void poll(true);
+    return stop;
+  },[before,after,zoom,x,y,side,attempt]);
+  const busy=!state.error && !state.result;
+  const label=state.phase==='read' ? 'تصویر '+num(state.image!)+' از ۲ • '+num(state.completed!)+' از '+num(state.windows!)+' پنجره'
+    : state.phase==='project' ? 'تطبیق مختصات تصویر '+num(state.image!)+' از ۲'
+    : state.phase==='render' ? 'ساخت نقشه و پیش‌نمایش‌ها' : 'در انتظار پردازش';
+  const progress=busy ? <div className="change-progress" role="status">
+    <div className="job-progress"><b>{label}</b><span>{percent(state.percent||0)}</span>
+      <button className="secondary" onClick={()=>cancel.current()}>لغو پردازش</button>
+    </div>
+    <progress max="100" value={state.percent||0} aria-label="پیشرفت مقایسه"/>
+    <small>درصد بر اساس پنجره‌های هر تصویر است. لغو بین خواندن‌ها انجام می‌شود.</small>
+  </div> : state.error && <div className="job-progress">
+    <p className="error" role="alert">{state.error}</p>
+    <button className="secondary" onClick={()=>retry(i=>i+1)}>اجرای دوباره</button>
+  </div>;
+  return {busy,progress,result:state.result};
+}
+
 export function ChangeDialog({pair,close,compare}:Close & {pair:Photo[];compare:()=>void}) {
   const [sensitivity,setSensitivity]=useState(89);
   const [source,setSource]=useState(1);
   const [zoom,setZoom]=useState(1);
   const [x,setX]=useState(.5);
   const [y,setY]=useState(.5);
-  const {result,run,progress,busy}=useLocal<Delta>('changes');
+  const [side,setSide]=useState(448);
   const [a,b]=pair;
-  useEffect(()=>run({before:a.id,after:b.id,x,y,zoom}),[a,b,x,y,zoom,run]);
+  const {result,progress,busy}=useChangeMap({before:a.id,after:b.id,x,y,zoom,side});
   const layer=useMemo(()=>result && highlight(result,sensitivity),[result,sensitivity]);
   return <Dialog title="نقشهٔ تغییرات" close={close} wide>
     <div className="view-actions">
@@ -201,6 +267,14 @@ export function ChangeDialog({pair,close,compare}:Close & {pair:Photo[];compare:
           setX(Math.max(0,Math.min(1,x+[-d,0,0,d][i])));
           setY(Math.max(0,Math.min(1,y+[0,-d,d,0][i])));
         }}>{arrow}</button>)}</div>}
+    </div>
+    <div className="change-settings">
+      <label>وضوح مقایسه<select aria-label="وضوح مقایسه" disabled={busy} value={side} onChange={e=>setSide(+e.target.value)}>
+        <option value="224">سریع • ضلع بلند ۲۲۴</option>
+        <option value="448">معمولی • ضلع بلند ۴۴۸</option>
+        <option value="768">ریزتر • ضلع بلند ۷۶۸</option>
+      </select></label>
+      <p>در همهٔ حالت‌ها از تمام کادر مشترک نمونه می‌گیریم. این مقایسه تقریبی است و ممکن است تغییرات ریز دیده نشوند. وضوح ریزتر می‌تواند زمان بیشتری ببرد.</p>
     </div>
     {progress}
     {result && layer && <>
@@ -220,7 +294,7 @@ export function ChangeDialog({pair,close,compare}:Close & {pair:Photo[];compare:
         {result.byte?' مقادیر ۸ بیتی.':' کشش مشترک صدک ۲ تا ۹۸ برای هر کانال.'}
         {!result.masks.every(Boolean) && ' دست‌کم یک تصویر ماسک یا NoData ندارد. اعتبار آن فقط طبق مقادیر متناهی ثبت‌شده است.'}</p>
     </>}
-    <p><bdi>{a.name}</bdi> و <bdi>{b.name}</bdi> • اختلاف یک نشانهٔ بصری برای بازبینی است. فصل، ابر، سایه، حسگر و جابه‌جایی ثبت تصویر هم می‌توانند باعث اختلاف شوند. علت تغییر از این نقشه مشخص نمی‌شود. برای محاسبهٔ مجدد از دکمه‌های کادر استفاده کنید.</p>
+    <p><bdi>{a.name}</bdi> و <bdi>{b.name}</bdi> • اختلاف یک نشانهٔ بصری برای بازبینی است. فصل، ابر، سایه، حسگر و جابه‌جایی ثبت تصویر هم می‌توانند باعث اختلاف شوند. این ابزار ابر را تشخیص نمی‌دهد و علت تغییر را تعیین نمی‌کند. برای محاسبهٔ مجدد از دکمه‌های کادر استفاده کنید.</p>
   </Dialog>;
 }
 

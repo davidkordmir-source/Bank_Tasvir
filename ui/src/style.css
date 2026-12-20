@@ -485,3 +485,11 @@ aside:has(.districts) .country-tree {min-height:72px}
 .plan-summary strong,.change-count {color:var(--mint)}
 .choices {padding-inline-start:24px;font-size:13px;line-height:2.2}
 @media(max-width:720px){.time-grid {grid-template-columns:1fr}.time-list {max-height:30dvh}.time-ends {flex-wrap:wrap}.draw-message {white-space:normal;width:max-content;max-width:95%}}
+.change-settings {display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+.change-settings label {flex:1;min-width:185px}
+.change-settings p {flex:3;min-width:min(260px,100%);margin:0}
+.change-progress {background:#152330;border-radius:10px;padding:6px 14px 14px;margin-top:12px;color:var(--soft)}
+.change-progress .job-progress {padding-inline:0}
+.change-progress b {color:var(--mint)}
+.change-progress progress {display:block;width:100%;height:12px;accent-color:var(--mint);margin-bottom:9px}
+.change-progress .secondary {flex-shrink:0}
