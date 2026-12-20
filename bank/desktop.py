@@ -475,7 +475,7 @@ class Window(QMainWindow):
     def changes(self):
         if len(self.pair) != 2:
             raise ValueError("دو تصویر را به ترتیب به مقایسه اضافه کنید.")
-        dialog = Difference(self, [self.row(i) for i in self.pair])
+        dialog = Difference(self, [self.row(i) for i in self.pair], self.region)
         dialog.exec()
         dialog.deleteLater()
 

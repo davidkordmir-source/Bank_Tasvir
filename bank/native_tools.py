@@ -4,7 +4,7 @@ from base64 import b64decode
 import numpy as np
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage, QPixmap, QPainter
+from PySide6.QtGui import QImage, QPixmap, QPainter, QColor
 from PySide6.QtWidgets import (
     QDialog,
     QVBoxLayout,
@@ -113,11 +113,12 @@ def decode(encoded):
 
 
 class Difference(QDialog):
-    def __init__(self, parent, rows):
+    def __init__(self, parent, rows, region=None):
         super().__init__(parent)
         self.setWindowTitle("قبل و بعد • نقشهٔ تغییرات")
         self.resize(960, 780)
         self.rows = rows
+        self.region = region
         self.job = Worker(self)
         self.finished.connect(lambda _: self.job.close())
         layout = QVBoxLayout(self)
@@ -136,6 +137,16 @@ class Difference(QDialog):
         names.setTextFormat(Qt.PlainText)
         names.setWordWrap(True)
         layout.addWidget(names)
+        self.scope = QComboBox()
+        if region is not None:
+            self.scope.addItem("محدودهٔ انتخابی نقشه یا دسته")
+        self.scope.addItem("کل اشتراک دو تصویر")
+        self.scope.setEnabled(region is not None)
+        self.frame = QLabel()
+        self.frame.setWordWrap(True)
+        bar(
+            layout, QLabel("مبنای کادر"), self.scope, button("بازنشانی نما", self.reset_view), self.frame
+        )
         layout.addWidget(self.photo, 1)
         self.swipe = QSlider(Qt.Horizontal)
         self.swipe.setRange(0, 100)
@@ -174,22 +185,48 @@ class Difference(QDialog):
             button("توقف", self.cancel),
         )
         self.status = QLabel()
+        self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        legend = QLabel(
+            '<span style="background:#172435;color:white"> بیرون محدوده </span>  '
+            '<span style="background:#9ea8b6;color:#172435"> بدون دادهٔ معتبر مشترک </span>  '
+            '<span style="color:#bd2812">قرمز، تفاوت بالای آستانه یا برابر آن</span>'
+        )
+        layout.addWidget(legend)
         note = QLabel(
-            "شبکهٔ نمونهٔ مشترک WGS84 • فقط پیکسل‌های معتبر مشترک • فصل، ابر، سایه، حسگر و خطای ثبت هم تفاوت می‌سازند. علت تغییر قطعی نیست."
+            "نمونه‌برداری نزدیک‌ترین پیکسل روی شبکهٔ WGS84 • زوم و جابه‌جایی درون کادر بالا اعمال می‌شوند. "
+            "فصل، ابر، سایه، حسگر و خطای ثبت هم تفاوت می‌سازند. علت تغییر قطعی نیست."
         )
         note.setWordWrap(True)
         layout.addWidget(note)
+        self.scope.currentIndexChanged.connect(self.reset_view)
+        self.step.currentIndexChanged.connect(self.invalidate)
+        for field in (self.zoom, self.x, self.y):
+            field.valueChanged.connect(self.invalidate)
+        self.reset_view()
+
+    def reset_view(self):
+        self.zoom.setValue(1)
+        self.x.setValue(50)
+        self.y.setValue(50)
         self.load()
+
+    def invalidate(self):
+        # Never show an old result under newly edited view/grid controls.
+        self.job.cancel()
+        self.images = None
+        self.photo.clear()
+        self.frame.clear()
+        self.status.setText("برای دیدن نمای جدید «محاسبه» را بزنید.")
 
     def cancel(self):
         self.job.cancel()
         self.status.setText("متوقف شد")
 
     def load(self):
-        self.images = None
-        self.photo.clear()
+        self.invalidate()
         self.status.setText("در حال خواندن…")
+        region = self.region if self.scope.currentIndex() == 0 else None
         params = dict(
             side=int(self.step.currentText()),
             zoom=self.zoom.value(),
@@ -197,7 +234,9 @@ class Difference(QDialog):
             y=self.y.value() / 100,
         )
         self.job.start(
-            lambda stop, send: send(obs.changes(self.rows, params, obs.Budget(stop), send)),
+            lambda stop, send: send(
+                obs.changes(self.rows, params, obs.Budget(stop), send, region=region)
+            ),
             self.receive,
             lambda error: self.status.setText(str(error)),
         )
@@ -206,6 +245,11 @@ class Difference(QDialog):
         if "percent" in result:
             self.status.setText(f"پردازش {result['percent']}٪")
             return
+        self.bounds = result["bounds"]
+        west, south, east, north = self.bounds
+        self.frame.setText(
+            f"نمونه‌ها {result['width']} × {result['height']} • طول {west:.6f} تا {east:.6f} • عرض {south:.6f} تا {north:.6f}"
+        )
         self.images = list(map(decode, result["images"]))
         self.scores = np.frombuffer(b64decode(result["scores"]), dtype="<u2").reshape(
             result["height"], result["width"]
@@ -229,17 +273,26 @@ class Difference(QDialog):
         p.drawImage(0, 0, a)
         p.setClipping(False)
         p.setCompositionMode(QPainter.CompositionMode_SourceOver)
-        known = self.scores != 65535
+        outside = self.scores == obs.OUTSIDE
+        missing = self.scores == obs.MISSING
+        known = ~(outside | missing)
         changed = known & (self.scores >= self.threshold.value())
+        overlay = np.zeros((*known.shape, 4), dtype="uint8")
         if self.mask.isChecked():
-            overlay = np.zeros((*known.shape, 4), dtype="uint8")
             overlay[changed] = [255, 37, 0, 170]
-            p.drawImage(0, 0, image(overlay))
-        p.setPen(Qt.white)
-        p.drawLine(split, 0, split, a.height())
+        overlay[outside] = QColor("#172435").getRgb()
+        overlay[missing] = QColor("#9ea8b6").getRgb()
+        p.drawImage(0, 0, image(overlay))
+        if 0 < split < a.width():
+            p.setPen(Qt.white)
+            p.drawLine(split, 0, split, a.height())
         p.end()
         self.photo.setPixmap(QPixmap.fromImage(out.scaled(self.photo.size(), Qt.KeepAspectRatio)))
-        self.status.setText(
+        summary = (
             f"آستانه {self.threshold.value()} • {changed.sum()} تفاوت از {known.sum()} نمونهٔ مشترک"
-            + self.note
+            if known.any()
+            else "در این نما نمونهٔ معتبر مشترک یافت نشد."
+        )
+        self.status.setText(
+            summary + f" • بیرون {outside.sum()} • فاقد اشتراک معتبر {missing.sum()}" + self.note
         )

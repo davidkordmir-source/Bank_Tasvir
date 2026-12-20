@@ -258,14 +258,37 @@ def scene(row,body,budget):
     return dict(png=render(result,w,h),bounds=bounds,mask=result[1])
 
 
-def changes(rows,body,budget,report=None):
+# Values 0..255 alone are measured differences. Keep the classic wire format
+# unchanged when no native selection is supplied.
+OUTSIDE = 65534
+MISSING = 65535
+
+
+def selected_samples(region, lon, lat, cancel):
+    inside = np.empty(len(lon),dtype=bool)
+    for start in range(0,len(lon),16384):
+        cv.check_cancelled(cancel)
+        part = slice(start,start+16384)
+        x = lon[part]
+        # Narrow dateline frames may use longitudes greater than 180.
+        inside[part] = shp.intersects_xy(region,np.where(x>180,x-360,x),lat[part])
+    return inside
+
+
+def changes(rows,body,budget,report=None,*,region=None):
     view = [float(body.get(k,v)) for k,v in (("zoom",1),("x",.5),("y",.5))]
-    bounds = common_view(rows,*view)
+    bounds = common_view(rows,*view,region=region)
     side = body.get("side",448)
     if type(side) is not int or side not in (224,448,768):
         raise ValueError("اندازهٔ شبکهٔ مقایسه نامعتبر است.")
     w,h = dimensions(bounds[2]-bounds[0],bounds[3]-bounds[1],side)
     lon,lat = grid(bounds,w,h)
+    selected = slice(None)
+    if region is not None:
+        selected = selected_samples(region,lon,lat,budget.cancel)
+        # Compact both coordinate arrays with the identical mask. Neither
+        # excluded windows nor holes contribute to the contrast transfer.
+        lon,lat = lon[selected],lat[selected]
     images = []
     for i,row in enumerate(rows):
         stage = ChangePass(budget.cancel,i,report)
@@ -278,16 +301,23 @@ def changes(rows,body,budget,report=None):
         report(dict(phase="render",percent=94))
     cv.check_cancelled(budget.cancel)
     common = images[0][0] & images[1][0]
-    if not common.any():
+    if common.any():
+        stretch(images,common)
+    elif region is None:
         raise ValueError("در این کادر نمونهٔ معتبر مشترک یافت نشد.")
-    stretch(images,common)
     delta = np.abs(images[0][2]-images[1][2]).mean(axis=1)
-    # 65535 marks unknown. Zero is an observed, unchanged sample.
-    score = np.where(common,np.rint(delta),65535).astype("<u2")
+    score = np.full(w*h,OUTSIDE,dtype="<u2")
+    score[selected] = np.where(common,np.rint(delta),MISSING)
     previews = []
     for im in images:
         cv.check_cancelled(budget.cancel)
-        previews.append(render(im,w,h))
+        if region is None:
+            previews.append(render(im,w,h))
+        else:
+            rgba = np.zeros((w*h,4),dtype="uint8")
+            rgba[selected,:3] = np.where(common[:,None],im[2],0)
+            rgba[selected,3] = common*255
+            previews.append(png(rgba.reshape(h,w,4)))
     cv.check_cancelled(budget.cancel)
     return dict(bounds=bounds,width=w,height=h,common=int(common.sum()),
                 masks=[im[1] for im in images],byte=all(im[3] for im in images),

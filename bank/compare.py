@@ -26,7 +26,7 @@ def dimensions(width, height, maximum):
     return max(1, round(scale * width)), max(1, round(scale * height))
 
 
-def common_view(rows, zoom, x, y):
+def common_view(rows, zoom, x, y, *, region=None):
     if rows[0]["id"] == rows[1]["id"] or any(
             r["sample"] is not None or r["manual"] or r["error"] or not r["crs"] for r in rows):
         raise ValueError("دو فایل متفاوت با مرجع مکانی معتبر انتخاب کنید.")
@@ -35,10 +35,15 @@ def common_view(rows, zoom, x, y):
     overlap = footprint(rows[0]).intersection(footprint(rows[1]))
     if not overlap.area:
         raise ValueError("این دو تصویر محدودهٔ مشترک ندارند.")
-    west, south, east, north = overlap.bounds
+    # An explicit selection owns its entire frame. Do not crop to overlap:
+    # uncovered margins must remain visible and pan/zoom are relative to it.
+    frame = overlap if region is None else region
+    if not frame.area or not frame.is_valid:
+        raise ValueError("محدودهٔ مقایسه باید چندضلعی معتبر با مساحت مثبت باشد.")
+    west, south, east, north = frame.bounds
     if east - west > 180:
         shifted = shp.union_all([translate(g, xoff=360) if g.bounds[2] <= 0 else g
-                                 for g in shp.get_parts(overlap) if g.area])
+                                 for g in shp.get_parts(frame) if g.area])
         if shifted.bounds[2] - shifted.bounds[0] < east - west:
             west, south, east, north = shifted.bounds
     dx, dy = (east-west)/zoom, (north-south)/zoom
