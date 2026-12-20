@@ -15,7 +15,7 @@ from urllib.parse import parse_qsl, urlsplit
 import shapely
 from rasterio.errors import RasterioError
 
-from . import analysis, catalog, shapes
+from . import analysis, catalog, coverage, shapes
 from .compare import compare
 from .geo import DATA, Atlas, Previews
 from .scan import Scanner
@@ -96,6 +96,8 @@ class LocalServer(ThreadingHTTPServer):
         self.previews = Previews(directory)
         self.projects = {}
         self.project_lock = threading.Lock()
+        self.coverage_lock = threading.Lock()
+        self.coverage_jobs = {}
         self.shape_worker = threading.BoundedSemaphore(1)
         self.tiles = ZipFile(DATA / "atlas.zip")
         self.scanner = Scanner(self.database, self.atlas)
@@ -231,6 +233,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("محدودهٔ پروژه را دوباره وارد کنید.")
                 return self.server.projects[key]
         if raw := params.get("bbox"):
+            if not isinstance(raw, str):
+                raise ValueError("محدوده نامعتبر است.")
             region = analysis.rectangle(*catalog.parse_bounds(raw))
             if region.area:  # A click on coincident markers is a point search.
                 return region
@@ -244,7 +248,30 @@ class Handler(BaseHTTPRequestHandler):
             projects[key] = region
         return key
 
+    def measure(self, body, cancel):
+        token = body.get("ticket")
+        if not isinstance(token, str) or not 1 <= len(token) <= 64:
+            raise ValueError("شناسهٔ سنجش نامعتبر است.")
+        jobs = self.server.coverage_jobs
+        with self.server.coverage_lock:
+            if cancel:
+                if token in jobs:
+                    jobs[token].set()
+                return {"cancelled": token in jobs}
+            if token in jobs or len(jobs) >= 2:
+                raise ValueError("دو سنجش هم‌زمان مجاز است. کمی بعد دوباره تلاش کنید.")
+            event = jobs[token] = threading.Event()
+        try:
+            with catalog.connection(self.server.database) as db:
+                row = get_image(db, int(body["id"]))
+            return coverage.estimate(row, self.region(body), event)
+        finally:
+            with self.server.coverage_lock:
+                jobs.pop(token, None)
+
     def modify(self, path, body):
+        if path in {"/api/coverage", "/api/coverage/cancel"}:
+            return self.measure(body, path.endswith("/cancel"))
         if path == "/api/project":
             region = analysis.project(body)
             return dict(key=self.save_project(region), geometry=shapely.geometry.mapping(region))

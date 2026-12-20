@@ -26,8 +26,12 @@ def fixtures(folder):
             bounds = transform_bounds("EPSG:4326", crs, *bounds)
         with rasterio.open(folder / name, "w", driver="GTiff", width=256, height=256,
                            count=1, crs=crs, transform=from_bounds(*bounds, 256, 256),
-                           dtype="uint8", BIGTIFF="YES" if name.endswith(".btf") else "NO") as ds:
-            ds.write(np.arange(256**2, dtype="uint8").reshape(256, 256), 1)
+                           dtype="uint8", nodata=0 if year==2010 else None, BIGTIFF="YES" if name.endswith(".btf") else "NO") as ds:
+            data = np.arange(256**2, dtype="uint8").reshape(256,256)
+            if year == 2010:
+                data[data == 0] = 1
+                data[64:192,64:192] = 0
+            ds.write(data,1)
             if year:
                 ds.update_tags(TIFFTAG_DATETIME=f"{year}:03:01 00:00:00")
 
@@ -76,6 +80,8 @@ def check(url, folder):
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         page.on("request", lambda req: errors.append(req.url) if req.url.startswith("http") and
                 not req.url.startswith(url) else None)
+        measurements = []
+        page.on("request",lambda req: measurements.append(req.url) if req.url.endswith("/api/coverage") else None)
         tiles = []
         page.on("response", lambda r: tiles.append(r.url) if "/atlas/" in r.url and r.ok else None)
         page.goto(url)
@@ -105,10 +111,41 @@ def check(url, folder):
         assert any("/atlas/r/5/" in tile for tile in tiles)
         assert any("/atlas/v/5/" in tile for tile in tiles)
         assert any("/atlas/v/0/" in tile for tile in tiles)
+        assert not measurements
+        full = {"type":"Polygon", "coordinates":[[[50,35],[51,35],[51,36],[50,36],[50,35]]]}
+        page.locator('[type=file]').set_input_files({"name":"full.geojson", "mimeType":"application/json",
+                                                      "buffer":json.dumps(full).encode()})
+        old = page.locator("article").filter(has_text="قدیم.tif")
+        newer = page.locator("article").filter(has_text="جدید.btf")
+        expect(old.locator(".coverage-pair")).to_contain_text("۱۰۰٪")
+        expect(old.locator(".coverage-pair strong").last).to_have_text("—")
+        assert not measurements
+        old.locator(".measure").click()
+        expect(old.locator(".coverage-pair strong").last).to_contain_text("۷۵٪")
+        expect(old.locator(".pixel-coverage")).to_contain_text("NoData")
+        expect(newer.locator(".coverage-pair strong").last).to_have_text("—")
+        assert len(measurements)==1
+        old.locator("summary").click()
+        expect(old.locator("details")).to_contain_text("ابر را تشخیص نمی‌دهد")
+        old.locator("summary").click()
+        newer.locator(".measure").click()
+        expect(newer.locator(".pixel-coverage")).to_contain_text("طبق دادهٔ ثبت‌شده")
+        original = folder / "قدیم.tif"
+        detached = folder.parent / "disconnected.tif"
+        original.rename(detached)
+        try:
+            old.locator(".measure").click()
+            expect(old.locator("[role=alert]")).to_be_visible()
+            expect(old.locator(".coverage-pair strong").last).to_have_text("نامعلوم")
+        finally:
+            detached.rename(original)
         project = {"type":"Polygon", "coordinates":[[[50,35],[52,35],[52,36],[50,36],[50,35]]]}
         page.locator('[type=file]').set_input_files({"name":"area.geojson", "mimeType":"application/json",
                                                       "buffer":json.dumps(project).encode()})
         expect(page.locator(".metrics").first).to_contain_text("۵۰٪")
+        expect(old.locator(".coverage-pair strong").last).to_have_text("—")
+        old.locator(".measure").click()
+        expect(old.locator(".coverage-pair strong").last).to_contain_text("۳۷٫۵٪")
         page.locator('[type=file]').set_input_files({"name":"bad.geojson", "mimeType":"application/json",
                                                       "buffer":b'{"type":"Point","coordinates":[0,0]}'})
         expect(page.locator(".notice")).to_contain_text("GeoJSON")

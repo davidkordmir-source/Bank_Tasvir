@@ -401,3 +401,18 @@ dd {text-align:left;overflow-wrap:anywhere}
   .shape-panel {max-height:calc(100cqh - 56px)}
   .shape-button {height:31px;font-size:11px}
 }
+
+/* Per-image validity is an on-demand estimate, separate from the catalog score. */
+.pixel-coverage {width:100%;margin-block:3px 5px;line-height:1.85}
+.coverage-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));background:#0d1821;border-radius:8px;padding:7px 0}
+.metrics .coverage-pair b {font-weight:450;text-align:center;color:#c8d6df}
+.coverage-pair b+b {border-inline-start:1px solid #334457}
+.coverage-pair strong {display:block;font-size:15px;color:var(--mint);font-weight:650}
+.coverage-pair b+b strong {color:#9cd8ff}
+.measure {width:100%;padding:5px 6px;margin-top:6px;border:1px solid #395568;border-radius:7px;color:#b8e2ff;white-space:normal}
+.measure:hover {background:#1c3344}
+.pixel-coverage small {display:block;margin-top:4px;font-size:11.5px;overflow-wrap:anywhere}
+.pixel-coverage [role=alert] {color:#ffb6ad}
+.pixel-coverage summary {color:#94dfff;cursor:pointer}
+.pixel-coverage details {margin-top:4px;color:#c8d6df;font-size:11.5px}
+.list .pixel-coverage {max-width:460px}

@@ -297,7 +297,8 @@ function App() {
         <div ref={gallery} className="gallery">
           {area && <p className="ranking">
             {sort === 'best' && 'اولویت با پوشش بیشتر، سپس پیکسل کوچک‌تر و در پایان تاریخ جدیدتر است. '}
-            پوشش هندسی است و پیکسل‌های نامعتبر را هم در بر می‌گیرد. زمان تغییر فایل در رتبه‌بندی لحاظ نمی‌شود.
+            رتبه‌بندی و نقشهٔ کمبود براساس پوشش هندسی‌اند. زمان تغییر فایل در رتبه‌بندی لحاظ نمی‌شود.
+            {!demo && ' روی هر کارت، سهم پیکسل‌های معتبر از کل محدوده را جداگانه بسنجید. اعتبار پیکسل به معنی نبود ابر نیست.'}
           </p>}
           {result?.count === 0 && <div className="empty">
             <Images size={31}/>
@@ -315,7 +316,8 @@ function App() {
                 </div>
                 <time dateTime={photo.date}>{faDate(photo.date)}</time>
               </button>
-              <CardAnalysis photo={photo} area={area} pair={pair} toggle={p =>
+              <CardAnalysis key={query} photo={photo} area={area} pair={pair}
+                selection={{project:project?.key ?? '', bbox:filters.bbox}} toggle={p =>
                 setPair(prev => prev.some(item => item.id === p.id) ? prev.filter(item => item.id !== p.id) : [...prev,p])}/>
               <Favorite photo={photo} toggle={toggle}/>
             </article>)}

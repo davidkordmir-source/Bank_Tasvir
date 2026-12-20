@@ -102,13 +102,17 @@ def image_metadata(path, atlas):
     return meta
 
 
-def read_pixels(ds, width, height, window=None):
-    """Only materialize the selected bands at preview resolution."""
+def display_bands(ds):
     rgb = (ColorInterp.red, ColorInterp.green, ColorInterp.blue)
     if all(color in ds.colorinterp for color in rgb):
-        indexes = [ds.colorinterp.index(c) + 1 for c in rgb]
-    else:
-        indexes = [1, 2, 3] if ds.count >= 3 else [1]
+        return [ds.colorinterp.index(c) + 1 for c in rgb]
+    bands = [i for i,c in enumerate(ds.colorinterp, 1) if c != ColorInterp.alpha]
+    return bands[:3] if len(bands) >= 3 else bands[:1]
+
+
+def read_pixels(ds, width, height, window=None):
+    """Only materialize the selected bands at preview resolution."""
+    indexes = display_bands(ds)
     pixels = ds.read(indexes, window=window, out_shape=(len(indexes), height, width),
                      masked=True, resampling=Resampling.nearest)
     if ds.colorinterp[0] == ColorInterp.palette:

@@ -16,15 +16,89 @@ function dateLabel(photo: Photo) {
   return source + ' • ' + faDate(photo.date);
 }
 
-export function CardAnalysis({photo, area, pair, toggle}: {
-  photo: Photo; area: boolean; pair: Photo[]; toggle: (photo: Photo) => void;
+type Measurement = {
+  geometric:number; valid:number; samples:number; bands:number[];
+  mask:boolean; nodata:boolean; alpha:boolean;
+};
+type Selection = {project:string; bbox:string};
+type Request = {ticket:string; controller:AbortController};
+
+function cancelMeasurement(job:Request) {
+  job.controller.abort();
+  void api('coverage/cancel', {ticket:job.ticket}).catch(() => {});
+}
+
+function Coverage({photo, selection}: {photo:Photo; selection:Selection}) {
+  const current = useRef<Request | null>(null);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState('');
+  const [result,setResult] = useState<Measurement>();
+  useEffect(() => () => {
+    if (current.current) cancelMeasurement(current.current);
+  }, []);
+
+  async function measure() {
+    if (current.current) {
+      cancelMeasurement(current.current);
+      current.current = null;
+      setBusy(false);
+      return;
+    }
+    const job = {ticket:crypto.randomUUID(),controller:new AbortController()};
+    current.current = job;
+    setBusy(true);
+    setError('');
+    setResult(undefined);
+    try {
+      const value = await api<Measurement>('coverage', {
+        id:photo.id, ticket:job.ticket, ...selection,
+      }, job.controller.signal);
+      if (!job.controller.signal.aborted) setResult(value);
+    } catch (e) {
+      if (!job.controller.signal.aborted) setError((e as Error).message);
+    } finally {
+      if (current.current === job) {
+        current.current = null;
+        setBusy(false);
+      }
+    }
+  }
+
+  if (photo.coverage == null) return <b>پوشش نامعلوم • نقطهٔ دستی</b>;
+  const criteria = result && [result.nodata && 'NoData', result.mask && 'ماسک اعتبار',
+    result.alpha && 'آلفای مثبت'].filter(Boolean).join('، ');
+  return <div className="pixel-coverage">
+    <div className="coverage-pair" aria-live="polite">
+      <b>هندسی <strong>{percent(result?.geometric ?? photo.coverage)}</strong></b>
+      <b>پیکسل معتبر <strong>{result ? '≈ ' + percent(result.valid) : busy ? '…' : error ? 'نامعلوم' : '—'}</strong></b>
+    </div>
+    {!photo.has_outline && <small>مرز هندسی با کادر تقریبی</small>}
+    {photo.sample !== null ? <small>نمونهٔ نمایشی، بدون رستر واقعی</small> :
+      <button className="measure" onClick={measure}>{busy ? 'لغو سنجش' : result ? 'سنجش دوباره' : 'سنجش پوشش واقعی'}</button>}
+    {busy && <small role="status">در حال خواندن نمونه‌های تصویر…</small>}
+    {error && <small role="alert">{error}</small>}
+    {result && <>
+      <small>برآورد از کل محدوده با {num(result.samples)} نقطهٔ نمونه</small>
+      <small>{criteria || 'طبق دادهٔ ثبت‌شده، بدون ماسک یا NoData'}</small>
+      <details>
+        <summary>روش و محدودیت سنجش</summary>
+        شبکهٔ هم‌مساحت کروی روی بخش مشترک با حداکثر ۶۵٬۵۳۶ نمونه. بیرون تصویر در کل مساحت حساب می‌شود و سهم معتبر ندارد.
+        همهٔ باندهای نمایشی ({result.bands.map(num).join('، ')}) باید مقدار متناهی و متفاوت با NoData داشته باشند.
+        اگر ماسک داخلی یا جانبی (.msk) ثبت شده باشد باید غیرصفر باشد. آلفای مثبت سهم کامل دارد.
+        جزئیات ریز ممکن است در نمونه‌ها دیده نشوند. این سنجش ابر را تشخیص نمی‌دهد.
+      </details>
+    </>}
+  </div>;
+}
+
+export function CardAnalysis({photo, area, pair, toggle, selection}: {
+  photo: Photo; area: boolean; pair: Photo[]; toggle: (photo: Photo) => void; selection:Selection;
 }) {
   const selected = pair.some(p => p.id === photo.id);
   const canCompare = photo.lon !== null && !photo.manual && !photo.error && !!photo.crs;
   return <>
     {area && <div className="metrics">
-      <b>{photo.coverage == null ? 'پوشش نامعلوم • نقطهٔ دستی'
-        : 'پوشش هندسی ' + percent(photo.coverage) + (photo.has_outline ? '' : ' • کادر تقریبی')}</b>
+      <Coverage photo={photo} selection={selection}/>
       <span>{photo.resolution ? num(photo.resolution) + ' متر بر پیکسل' : 'وضوح نامعلوم'}</span>
       <span>{dateLabel(photo)}</span>
     </div>}
