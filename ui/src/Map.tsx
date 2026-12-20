@@ -1,9 +1,10 @@
 import {useEffect, useRef, useState} from 'react';
-import {Check, ChevronDown, Crosshair, Layers, Maximize, Minus, Minimize, Plus, Scan, X} from 'lucide-react';
+import {Check, ChevronDown, Crosshair, Layers, MapPinned, Maximize, Minus, Minimize, Plus, Scan, X} from 'lucide-react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {addLinework, relief, world} from './atlas';
 import type {Categories} from './Districts';
+import {addStreets, extent, Pack} from './streets';
 import {Shapes} from './Shapes';
 import type {Project} from './Analysis';
 import {api, Bounds, Group, num, Photo, sprite} from './model';
@@ -152,6 +153,8 @@ export function AtlasMap(props: Props) {
   const groupRef = useRef<Group[]>([]);
   const redrawLabels = useRef(() => {});
   const [base, setBase] = useState<Base>('terrain');
+  const [packs,setPacks] = useState<Pack[]>([]);
+  const [detail,setDetail] = useState('');
   const [layers, setLayers] = useState(false);
   const [draw, setDraw] = useState(false);
   const coords = useRef<HTMLSpanElement>(null);
@@ -166,6 +169,7 @@ export function AtlasMap(props: Props) {
     });
     mapRef.current = map;
     resetMap(map);
+    const removeStreets = addStreets(map,setPacks,setDetail);
     const removeLinework = addLinework(map, () => callbacks.current.onError('مرزهای محلی بارگذاری نشد.'));
     const labelGroup = L.layerGroup().addTo(map);
     Promise.all([
@@ -192,7 +196,7 @@ export function AtlasMap(props: Props) {
       if (wasHome) resetMap(map);
     });
     observer.observe(element.current!);
-    return () => { observer.disconnect(); removeLinework(); map.remove(); mapRef.current = null; };
+    return () => { observer.disconnect(); removeStreets(); removeLinework(); map.remove(); mapRef.current = null; };
   }, []);
 
   useEffect(() => {
@@ -343,13 +347,22 @@ export function AtlasMap(props: Props) {
     </div>
     <Shapes categories={props.categories} map={mapRef} useArea={props.onProject} picking={props.picking}/>
     <div className="layer-switcher" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setLayers(false); }}>
-      <button onClick={() => setLayers(!layers)}><Layers size={17}/>{bases[base]}<ChevronDown size={14}/></button>
-      {layers && <div className="menu">{(Object.keys(bases) as Base[]).map(key =>
+      <button title="نقشه‌های آفلاین" onClick={() => setLayers(!layers)}><Layers size={17}/>{detail ? "نقشهٔ محلی" : bases[base]}<ChevronDown size={14}/></button>
+      {layers && <div className="menu">
+        {packs.map(pack=><button key={pack.id} onClick={()=>{
+          mapRef.current!.fitBounds(extent(pack),{padding:[30,30],maxZoom:13,animate:false});setLayers(false);
+        }}><MapPinned size={14}/> گسترهٔ {pack.title}</button>)}
+        <button onClick={()=>{mapRef.current!.setView([33.32,44.40],12);setLayers(false);}}>خیابان‌های بغداد</button>
+        <small>نمای دور جهان</small>
+        {(Object.keys(bases) as Base[]).map(key =>
         <button key={key} onClick={() => {setBase(key); setLayers(false);}}>{bases[key]}{key === base && <Check size={16}/>}</button>)}</div>}
     </div>
     {draw && <div className="draw-message">روی نقشه بکشید تا محدوده انتخاب شود <button onClick={() => setDraw(false)}><X size={15}/></button></div>}
     {props.picking && <div className="draw-message">موقعیت تصویر را روی نقشه انتخاب کنید <button onClick={() => props.onPick()}><X size={15}/></button></div>}
     <span ref={coords} dir="ltr" className="coordinates"/>
-    <span className="attribution" dir="ltr">Natural Earth{base === 'satellite' ? ' · NASA' : ''}</span>
+    {detail ? <>
+      <span className="street-status" role="status">{detail}</span>
+      <span className="street-credit" dir="ltr">© OpenStreetMap contributors · ODbL · openstreetmap.org/copyright</span>
+    </> : <span className="attribution" dir="ltr">Natural Earth{base === 'satellite' ? ' · NASA' : ''}</span>}
   </section>;
 }

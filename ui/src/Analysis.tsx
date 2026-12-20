@@ -3,6 +3,7 @@ import L from 'leaflet';
 import {ChevronsLeftRight, FileUp, MapPinned, SplitSquareHorizontal, X} from 'lucide-react';
 import {api, Bounds, faDate, num, Measurement, Photo} from './model';
 import {Dialog} from './Dialogs';
+import {addStreets} from './streets';
 import {relief} from './atlas';
 
 export type Project = {key: string; path?:string; geometry: GeoJSON.Geometry};
@@ -209,6 +210,7 @@ function GapMap({result}: {result: Gaps}) {
   useEffect(() => {
     const map = L.map(node.current!, {crs: L.CRS.EPSG4326, zoomSnap: 0, maxZoom: 21, attributionControl:false});
     relief().setOpacity(.6).addTo(map);
+    const removeStreets = addStreets(map,()=>{},()=>{});
     const bounds = L.latLngBounds([]);
     for (const {kind, geometry, percent: share} of result.sections) {
       if (!geometry) continue;
@@ -219,10 +221,11 @@ function GapMap({result}: {result: Gaps}) {
     map.fitBounds(bounds, {padding:[22,22]});
     const observer = new ResizeObserver(() => map.invalidateSize());
     observer.observe(node.current!);
-    return () => {observer.disconnect(); map.remove();};
+    return () => {observer.disconnect(); removeStreets(); map.remove();};
   }, [result]);
   return <>
     <div className="gap-map" dir="ltr" ref={node} aria-label="پوشش هندسی محدوده"/>
+    <small dir="ltr">© OpenStreetMap contributors · ODbL · openstreetmap.org/copyright</small>
     <div className="legend">{result.sections.map(({kind,percent: share}) =>
       <span key={kind}><i style={{background:legend[kind][1]}}/>{legend[kind][0]} <b>{percent(share)}</b></span>)}</div>
     {!!result.boxes && <p>برای {num(result.boxes)} تصویر از کادر تقریبی استفاده شد.</p>}

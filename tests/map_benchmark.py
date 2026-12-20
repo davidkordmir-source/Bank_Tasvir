@@ -38,6 +38,14 @@ if __name__ == "__main__":
         worker = threading.Thread(target=server.serve_forever,daemon=True)
         worker.start()
         try:
+            key = json.loads(fetch("streets"))["maps"][0]["id"]
+            def street():
+                level = 12
+                x,y = int(224.4*2**level/180),int(56.68*2**level/180)
+                return fetch(f"streets/{key}/{level}/{x}/{y}.json")
+
+            sample = street()
+            print("Empty catalog, Baghdad street tile HTTP median (ms):", median_ms(street,21))
             empty = tiles()
             print("Empty catalog, paired raster/vector tile HTTP median (ms):",median_ms(tiles, 21))
             with catalog.connection(server.database) as db:
@@ -49,6 +57,8 @@ if __name__ == "__main__":
                     SELECT 1, i||'.tif', i||'.tif', x,y,x-.01,y-.01,x+.01,y+.01 FROM coords;
                 """)
             assert empty == tiles()
+            assert sample == street() and len(sample)>1000
+            print("100k catalog, Baghdad street tile HTTP median (ms):", median_ms(street,21))
             assert sum(g["count"] for g in markers()) == 100000
             print("100k catalog, paired raster/vector tile HTTP median (ms):",median_ms(tiles, 21))
             print("100k catalog, world marker HTTP median (ms):",median_ms(markers, 5))

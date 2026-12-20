@@ -434,3 +434,18 @@ dd {text-align:left;overflow-wrap:anywhere}
 .district-list button span {white-space:nowrap}
 aside:has(.districts) {overflow-y:auto;scrollbar-width:thin}
 aside:has(.districts) .country-tree {min-height:72px}
+
+/* Local street vectors sit above the overview and below all user overlays. */
+.near .earth,.near .relief-tiles,.near .town-name,.near .country-name {visibility:hidden}
+.street-canvas {position:absolute;top:0;left:0;pointer-events:none;transform-origin:0 0}
+.street-status,.street-credit {position:absolute;z-index:490;background:#101c2bf2;color:#f4fbff;padding:4px 9px;border-radius:6px;right:14px;pointer-events:none}
+.street-status {bottom:36px;font-size:12px}
+.street-credit {bottom:9px;font:11px/1.3 Arial,sans-serif}
+.layer-switcher .menu {width:194px;max-height:min(45vh,290px);overflow:auto}
+.layer-switcher .menu small {display:block;border-top:1px solid var(--line);margin-top:4px;padding:6px 10px 1px;color:var(--soft)}
+@media(max-width:760px) {
+  .street-credit {right:4px;bottom:3px;font-size:10px;padding:3px 5px}
+  .street-status {bottom:25px;right:5px;font-size:11px}
+  .atlas:has(.street-credit) .coordinates {display:none}
+  .layer-switcher .menu {max-height:26vh}
+}

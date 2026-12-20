@@ -20,6 +20,7 @@ from . import analysis, catalog, coverage, districts, shapes
 from .compare import compare
 from .geo import DATA, Atlas, Previews
 from .scan import Scanner
+from .streets import Streets
 
 WEB = Path(__file__).parent / "web"
 ASSETS = {"map.json", "bmng.jpg", "examples.png"}
@@ -101,11 +102,13 @@ class LocalServer(ThreadingHTTPServer):
         self.coverage_lock = threading.Lock()
         self.coverage_jobs = {}
         self.shape_worker = threading.BoundedSemaphore(1)
+        self.streets = Streets(directory)
         self.tiles = ZipFile(DATA / "atlas.zip")
         self.scanner = Scanner(self.database, self.atlas)
         super().__init__(("127.0.0.1", port), Handler)
 
     def server_close(self):
+        self.streets.close()
         self.tiles.close()
         super().server_close()
 
@@ -179,6 +182,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("درخواست نامعتبر است.")
             return self.json(self.modify(path, body))
 
+        if path == "/streets":
+            return self.json(dict(maps=self.server.streets.maps,errors=self.server.streets.errors))
+        if path.startswith("/streets/"):
+            _,_,key,name = path.split("/",3)
+            return self.send(self.server.streets.tile(key,name), "application/json", cache=True)
         if path.startswith("/atlas/"):
             # Index lookups only. No catalog connection or source TIFF access.
             name = path.removeprefix("/atlas/")
