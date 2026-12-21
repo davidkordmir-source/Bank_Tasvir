@@ -61,7 +61,7 @@ def examples(folder):
 
 def capture(w, name):
     if "--capture" in sys.argv:
-        assert w.grab().save(f"docs/workspace/{name}.png")
+        assert w.grab().save(f"docs/themes/{name}.png")
 
 
 def run(root):
@@ -79,6 +79,8 @@ def run(root):
     try:
         wait(lambda: w.map.base)
         if "--old" not in sys.argv:
+            assert w.panel.isHidden() and not w.gallery.isVisible()
+            w.panel_button.click()
             wait(lambda: w.start_folder.isVisible())
             if dpr == 1:
                 capture(w, "empty")
@@ -109,9 +111,9 @@ def run(root):
             if button.isVisible():
                 assert button.parentWidget().rect().contains(button.geometry()), button.text()
                 if button.text():
-                    assert (
-                        button.width() >= button.fontMetrics().horizontalAdvance(button.text()) + 24
-                    ), button.text()
+                    assert button.width() >= button.fontMetrics().horizontalAdvance(
+                        button.text()
+                    ) + (24 if not button.icon().isNull() else 0), button.text()
         print(
             "DPR",
             dpr,
@@ -215,7 +217,7 @@ def run(root):
         previous = w.map.width()
         center, scale = w.map.center, w.map.scale
         press(Qt.Key_B)
-        wait(lambda: w.map.width() > previous and w.map.base[0].width() == w.map.width())
+        wait(lambda: w.map.width() == previous and w.map.base[0].width() == w.map.width())
         assert not w.panel.isVisible() and w.map.center == center and w.map.scale == scale
         assert w.region is not None
         w.gallery.horizontalScrollBar().setValue(w.gallery.horizontalScrollBar().maximum())

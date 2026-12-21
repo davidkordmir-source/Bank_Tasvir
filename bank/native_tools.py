@@ -1,22 +1,25 @@
 """Native analysis controls using the same windowed readers as the classic UI."""
 
 from base64 import b64decode
-import numpy as np
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage, QPixmap, QPainter, QColor
+import numpy as np
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
     QDialog,
-    QVBoxLayout,
     QLabel,
     QListWidget,
     QSlider,
-    QCheckBox,
-    QComboBox,
     QSpinBox,
+    QVBoxLayout,
 )
 
-from . import observations as obs, catalog
+from . import catalog
+from . import observations as obs
+from .compare import common_view
+from .native_raster import Frame, render
 from .native_ui import Worker, bar, button, image
 
 
@@ -113,6 +116,32 @@ def decode(encoded):
     return QImage.fromData(b64decode(encoded), "PNG")
 
 
+class SwipeLabel(QLabel):
+    zoomed = Signal(int)
+    resized = Signal()
+
+    def event(self, e):
+        result = super().event(e)
+        if e.type() in (QEvent.Resize, QEvent.DevicePixelRatioChange):
+            self.resized.emit()
+        return result
+
+    def wheelEvent(self, e):
+        self.zoomed.emit(1 if e.angleDelta().y() > 0 else -1)
+        e.accept()
+
+    def mousePressEvent(self, e):
+        self.mouseMoveEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if self.pixmap() and e.buttons() & Qt.LeftButton:
+            width = self.pixmap().deviceIndependentSize().width()
+            if width > 0:
+                self.slider.setValue(
+                    round(50 + 100 * (e.position().x() - self.width() / 2) / width)
+                )
+
+
 class Difference(QDialog):
     def __init__(self, parent, rows, region=None):
         super().__init__(parent)
@@ -124,8 +153,13 @@ class Difference(QDialog):
         self.job = Worker(self)
         self.finished.connect(lambda _: self.job.close())
         layout = QVBoxLayout(self)
+        self.visual = Worker(self)
+        self.high = None
+        self.visual_timer = QTimer(self, singleShot=True, interval=90)
+        self.visual_timer.timeout.connect(self.refine)
+        self.finished.connect(self.shutdown_visual)
         layout.setSpacing(4)
-        self.photo = QLabel()
+        self.photo = SwipeLabel()
         self.photo.setAlignment(Qt.AlignCenter)
         self.photo.setMinimumSize(360, 112)
         self.photo.setScaledContents(False)
@@ -156,12 +190,21 @@ class Difference(QDialog):
         )
         layout.addWidget(self.photo, 1)
         self.swipe = QSlider(Qt.Horizontal)
+        self.photo.slider = self.swipe
+        self.photo.setCursor(Qt.SplitHCursor)
+        self.photo.zoomed.connect(self.wheel_zoom)
+        self.photo.resized.connect(self.resample)
         self.swipe.setRange(0, 100)
         self.swipe.setValue(50)
         self.swipe.setLayoutDirection(Qt.LeftToRight)
         self.swipe.valueChanged.connect(self.draw)
         layout.addWidget(self.swipe)
         self.mask = QCheckBox("تفاوت قرمز")
+        self.mask.setToolTip("لایهٔ نمونه‌ای از شبکهٔ تحلیل، مستقل از وضوح نمایش")
+        self.quality = QLabel()
+        self.quality.setTextFormat(Qt.PlainText)
+        self.quality.setWordWrap(True)
+        layout.addWidget(self.quality)
         self.mask.toggled.connect(self.draw)
         self.threshold = QSlider(Qt.Horizontal)
         self.threshold.setRange(1, 255)
@@ -172,6 +215,7 @@ class Difference(QDialog):
         self.step.setCurrentIndex(1)
         self.zoom, self.x, self.y = QSpinBox(), QSpinBox(), QSpinBox()
         self.zoom.setRange(1, 128)
+        self.zoom.setToolTip("با چرخ ماوس روی تصویر نیز زوم کنید")
         for field in (self.x, self.y):
             field.setRange(0, 100)
             field.setValue(50)
@@ -180,7 +224,7 @@ class Difference(QDialog):
             self.mask,
             QLabel("آستانه"),
             self.threshold,
-            QLabel("شبکه"),
+            QLabel("تحلیل نمونه‌ای"),
             self.step,
             QLabel("زوم"),
             self.zoom,
@@ -201,16 +245,54 @@ class Difference(QDialog):
         )
         layout.addWidget(legend)
         note = QLabel(
-            "نمونه‌برداری نزدیک‌ترین پیکسل روی شبکهٔ WGS84 • زوم و جابه‌جایی درون کادر بالا اعمال می‌شوند. "
+            "تفاوت قرمز برآورد شبکهٔ تحلیل است • نمایش با نزدیک‌ترین پیکسل در WGS84 • زوم و جابه‌جایی درون کادر بالا اعمال می‌شوند. "
             "فصل، ابر، سایه، حسگر و خطای ثبت هم تفاوت می‌سازند. علت تغییر قطعی نیست."
         )
         note.setWordWrap(True)
         layout.addWidget(note)
         self.scope.currentIndexChanged.connect(self.reset_view)
-        self.step.currentIndexChanged.connect(self.invalidate)
+        self.step.currentIndexChanged.connect(self.analysis_grid_changed)
         for field in (self.zoom, self.x, self.y):
             field.valueChanged.connect(self.invalidate)
         self.reset_view()
+
+    def shutdown_visual(self, *_):
+        self.visual_timer.stop()
+        self.visual.close()
+        self.high = self.valid = None
+
+    def wheel_zoom(self, direction):
+        self.zoom.setValue(
+            self.zoom.value() * 2 if direction > 0 else max(1, self.zoom.value() // 2)
+        )
+        self.load()
+
+    def refine(self):
+        if self.view_bounds is None:
+            return
+        frame = Frame.fit(self.view_bounds, self.photo)
+        region = self.region if self.scope.currentIndex() == 0 else None
+        rows = self.rows
+
+        def work(stop, send):
+            send(render(rows, frame, stop, region, send))
+
+        def receive(result):
+            if isinstance(result, int):
+                self.quality.setText(f"آماده‌سازی نمای دقیق {result}٪  •  پیش‌نمایش موقت")
+                return
+            self.high, steps, self.valid = result
+            self.frame_dpr = frame.dpr
+            self.quality.setText(
+                f"نمای دیداری {frame.width} × {frame.height} پیکسل  •  گام منبع {steps[0]} و {steps[1]}  •  رنگ خودکار"
+            )
+            self.draw()
+
+        self.visual.start(
+            work,
+            receive,
+            lambda e: self.quality.setText("فقط پیش‌نمایش • خطای نمایش دقیق • " + str(e)),
+        )
 
     def reset_view(self):
         self.zoom.setValue(1)
@@ -218,15 +300,34 @@ class Difference(QDialog):
         self.y.setValue(50)
         self.load()
 
+    def analysis_grid_changed(self):
+        self.job.cancel()
+        self.images = None
+        self.frame.clear()
+        self.status.setText("شبکهٔ تحلیل تغییر کرد • برای تحلیل «محاسبه» را بزنید.")
+        if self.high:
+            self.draw()
+        else:
+            self.photo.clear()
+
     def invalidate(self):
         # Never show an old result under newly edited view/grid controls.
         self.job.cancel()
+        self.visual.cancel()
+        self.visual_timer.stop()
+        self.valid = None
+        self.view_bounds = self.high = None
+        self.quality.clear()
         self.images = None
         self.photo.clear()
         self.frame.clear()
         self.status.setText("برای دیدن نمای جدید «محاسبه» را بزنید.")
 
     def cancel(self):
+        self.visual.cancel()
+        self.visual_timer.stop()
+        self.view_bounds = None
+        self.quality.setText("نمای دقیق متوقف شد" if self.high is None else self.quality.text())
         self.job.cancel()
         self.status.setText("متوقف شد")
 
@@ -240,6 +341,15 @@ class Difference(QDialog):
             x=self.x.value() / 100,
             y=self.y.value() / 100,
         )
+        try:
+            self.view_bounds = tuple(
+                common_view(self.rows, params["zoom"], params["x"], params["y"], region=region)
+            )
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return
+        self.quality.setText("در حال خواندن نمای دقیق • پیش‌نمایش موقت")
+        self.visual_timer.start()
         self.job.start(
             lambda stop, send: send(
                 obs.changes(self.rows, params, obs.Budget(stop), send, region=region)
@@ -264,14 +374,18 @@ class Difference(QDialog):
         self.note = "" if all(result["masks"]) else " • دست‌کم یک تصویر بدون ماسک، طبق دادهٔ ثبت‌شده"
         self.draw()
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
+    def resample(self):
+        if getattr(self, "view_bounds", None) is not None and not self.visual.closed:
+            self.visual.cancel()
+            self.high = None
+            self.visual_timer.start()
+            self.quality.setText("پیش‌نمایش موقت • بازسازی نمای دقیق…")
         self.draw()
 
     def draw(self):
-        if not getattr(self, "images", None):
+        if not getattr(self, "images", None) and not getattr(self, "high", None):
             return
-        a, b = self.images
+        a, b = self.high or self.images
         out = b.copy()
         p = QPainter(out)
         split = round(a.width() * self.swipe.value() / 100)
@@ -280,21 +394,39 @@ class Difference(QDialog):
         p.drawImage(0, 0, a)
         p.setClipping(False)
         p.setCompositionMode(QPainter.CompositionMode_SourceOver)
-        outside = self.scores == obs.OUTSIDE
-        missing = self.scores == obs.MISSING
-        known = ~(outside | missing)
-        changed = known & (self.scores >= self.threshold.value())
-        overlay = np.zeros((*known.shape, 4), dtype="uint8")
-        if self.mask.isChecked():
-            overlay[changed] = [255, 37, 0, 170]
-        overlay[outside] = QColor("#172435").getRgb()
-        overlay[missing] = QColor("#9ea8b6").getRgb()
-        p.drawImage(0, 0, image(overlay))
+        if self.images:
+            outside = self.scores == obs.OUTSIDE
+            missing = self.scores == obs.MISSING
+            known = ~(outside | missing)
+            changed = known & (self.scores >= self.threshold.value())
+            if self.mask.isChecked() or not self.high:
+                overlay = np.zeros((*known.shape, 4), dtype="uint8")
+                if self.mask.isChecked():
+                    overlay[changed] = [255, 37, 0, 170]
+                if not self.high:
+                    overlay[outside] = [23, 36, 53, 255]
+                    overlay[missing] = [158, 168, 182, 255]
+                if self.high:
+                    # Clip the sampled red overlay to actual, co-valid display pixels.
+                    mask = image(overlay).scaled(out.size())
+                    bits = np.frombuffer(mask.bits(), dtype=np.uint8).reshape(
+                        out.height(), out.width(), 4
+                    )
+                    bits[~self.valid, 3] = 0
+                    p.drawImage(0, 0, mask)
+                else:
+                    p.drawImage(0, 0, image(overlay))
         if 0 < split < a.width():
             p.setPen(Qt.white)
             p.drawLine(split, 0, split, a.height())
         p.end()
-        self.photo.setPixmap(QPixmap.fromImage(out.scaled(self.photo.size(), Qt.KeepAspectRatio)))
+        if self.high:
+            out.setDevicePixelRatio(self.frame_dpr)
+        else:
+            out = out.scaled(self.photo.size(), Qt.KeepAspectRatio)
+        self.photo.setPixmap(QPixmap.fromImage(out))
+        if not self.images:
+            return
         summary = (
             f"آستانه {self.threshold.value()} • {changed.sum()} تفاوت از {known.sum()} نمونهٔ مشترک"
             if known.any()

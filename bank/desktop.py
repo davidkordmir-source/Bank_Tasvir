@@ -74,6 +74,7 @@ class Window(Workspace, QMainWindow):
         QMessageBox.information(
             self,
             "راهنما",
+            "Ctrl+T ظاهر  •  Ctrl+I تصویر روی نقشه  •  F11 تمام‌صفحه  •  Esc بستن پنل یا توقف\n"
             "Ctrl+B پنل  •  Ctrl+G گالری  •  Ctrl+F جست‌وجو  •  Alt+1/2/3 آرشیو، لایه‌ها، تحلیل\n"
             "Ctrl+O باز کردن  •  Ctrl+Shift+O افزودن پوشه  •  Ctrl+D علاقه  •  Alt+Enter مشخصات\n"
             "Ctrl+Space انتخاب مقایسه  •  Ctrl+Enter مقایسه  •  Ctrl+1 نمای اصلی  •  Esc توقف\n"
@@ -177,7 +178,7 @@ class Window(Workspace, QMainWindow):
             self.table.setItem(i, 0, item)
         self.table.blockSignals(False)
         self.gallery.set_rows()
-        self.gallery.setVisible(self.film.isChecked() and bool(self.items))
+        self.adapt()
         self.table.setVisible(bool(self.items))
         self.empty_board.setVisible(not self.items)
         self.inspector.setVisible(bool(self.items))
@@ -246,6 +247,12 @@ class Window(Workspace, QMainWindow):
                 info if not item["error"] else "خطای خواندن  •  Alt+Enter برای جزئیات"
             )
             self.meta.setToolTip(item["error"] or info)
+        if self.image_btn.isChecked():
+            if self.map.selected and item["crs"] and not item["manual"] and not item["error"]:
+                self.map.display_source(item)
+            else:
+                self.image_mode(False)
+                self.feedback("تصویر زمین‌مرجع در انتخاب فعلی موجود نیست.")
         self.sync_actions()
         self.overlay()
 
@@ -404,6 +411,8 @@ class Window(Workspace, QMainWindow):
         if self.cancel_btn.isVisible() and not self.poll.isActive():
             self.feedback("محدوده تغییر کرد")
         self.report.clear()
+        if self.image_btn.isChecked() and self.map.selected:
+            self.keep_selected = self.map.selected[0]
         self.project = key
         if not key:
             self.groups.setCurrentIndex(0)
@@ -421,11 +430,12 @@ class Window(Workspace, QMainWindow):
         layers = self.layers.copy()
         for geom, color in (
             (self.layer if self.visible.isChecked() else None, "#863acc"),
-            (self.focus, "#067985"),
+            (self.focus if self.map.source_row is None else None, "#067985"),
             (self.region, "#ca6205"),
         ):
             if geom is not None:
                 layers.append((geom, color))
+        self.map.aoi = self.region
         self.map.overlays = layers
         self.map.update()
 

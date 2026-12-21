@@ -75,14 +75,17 @@ class Cards(QStyledItemDelegate):
         active = opt.state & QStyle.State_Selected
         hover = opt.state & QStyle.State_MouseOver
         focus = opt.state & QStyle.State_HasFocus
-        color = TEAL if active else "#9eb4cb"
+        theme = self.window.theme
+        color = theme.accent if active else theme.muted
         box = opt.rect.adjusted(3, 2, -3, -2)
         p.save()
         try:
             p.setRenderHint(QPainter.Antialiasing)
-            p.setPen(QPen(QColor("#f5fdff" if focus else TEAL), 1.5) if active else Qt.NoPen)
-            p.setBrush(QColor("#173c42" if active else "#233449" if hover else "#152234"))
-            p.drawRoundedRect(box, 8, 8)
+            p.setPen(
+                QPen(QColor(theme.ink if focus else theme.accent), 1.5) if active else Qt.NoPen
+            )
+            p.setBrush(QColor(theme.selected if active else theme.hover if hover else theme.card))
+            p.drawRoundedRect(box, theme.radius, theme.radius)
             pic = self.window.gallery.cache.get(key(row))
             if self.strip:
                 frame = box.adjusted(3, 3, -3, -25)
@@ -91,7 +94,7 @@ class Cards(QStyledItemDelegate):
                 frame = QRect(box.right() - side - 8, box.center().y() - side // 2, side, side)
             path = QPainterPath()
             path.addRoundedRect(frame, 5, 5)
-            p.fillPath(path, QColor("#25364b"))
+            p.fillPath(path, QColor(theme.hover))
             if pic is not None and not isinstance(pic, str):
                 p.save()
                 p.setClipPath(path)
@@ -104,7 +107,7 @@ class Cards(QStyledItemDelegate):
             else:
                 name = "ImageOff" if isinstance(pic, str) or row["error"] else "Image"
                 if self.strip:
-                    p.setPen(QColor("#c7d7e9"))
+                    p.setPen(QColor(theme.muted))
                     p.drawText(
                         frame,
                         Qt.AlignCenter,
@@ -116,7 +119,7 @@ class Cards(QStyledItemDelegate):
             font.setPixelSize(13 if self.strip else 14)
             font.setBold(True)
             p.setFont(font)
-            p.setPen(QColor("#f4f8ff"))
+            p.setPen(QColor(theme.ink))
             text = box.adjusted(8, 0, -8, 0)
             if self.strip:
                 text.setTop(box.bottom() - 24)
@@ -130,12 +133,12 @@ class Cards(QStyledItemDelegate):
             if row["id"] in self.window.pair:
                 slot = self.window.pair.index(row["id"]) + 1
                 badge = QRect(text.left(), text.center().y() - 9, 18, 18)
-                p.setBrush(QColor(TEAL))
+                p.setBrush(QColor(theme.accent))
                 p.setPen(Qt.NoPen)
                 p.drawEllipse(badge)
-                p.setPen(QColor("#0f1928"))
+                p.setPen(QColor(theme.on_accent))
                 p.drawText(badge, Qt.AlignCenter, fa(slot))
-                p.setPen(QColor("#f4f8ff"))
+                p.setPen(QColor(theme.ink))
                 text.setLeft(text.left() + 22)
             name = Path(row["name"]).stem
             align = Qt.AlignAbsolute | Qt.AlignRight | Qt.AlignVCenter
@@ -144,7 +147,7 @@ class Cards(QStyledItemDelegate):
                 font.setBold(False)
                 font.setPixelSize(12)
                 p.setFont(font)
-                p.setPen(QColor("#bfcede"))
+                p.setPen(QColor(theme.muted))
                 meta = QRect(
                     box.left() + 6, box.center().y() + 1, frame.left() - box.left() - 15, 22
                 )

@@ -3,9 +3,10 @@
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter, QPalette, QShortcut
+from PySide6.QtGui import QFont, QFontDatabase, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -20,13 +21,16 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QStackedWidget,
     QTableWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from .geo import DATA
-from .native_gallery import GOLD, TEAL, Cards, Gallery, fa, icon
+from .native_gallery import TEAL, Cards, Gallery, fa, icon
 from .native_map import Map
+from .native_theme import THEMES, apply
+from .native_ui import button
 
 
 class ActionButton(QPushButton):
@@ -46,6 +50,8 @@ class Picker(QComboBox):
 
 def action(text, symbol, callback, tip=None, kind="", color="#deebf8"):
     btn = ActionButton(text)
+    btn.symbol = symbol
+    btn.colored = color == TEAL
     btn.clicked.connect(lambda: callback())
     btn.setObjectName(kind)
     btn.setIcon(icon(symbol, color))
@@ -99,177 +105,232 @@ def style(app):
     font = QFont(families[0] if families else "Tahoma")
     font.setPixelSize(14)
     app.setFont(font)
-    palette = app.palette()
-    for role, color in [
-        (QPalette.Window, "#101a29"),
-        (QPalette.WindowText, "#eff6ff"),
-        (QPalette.Base, "#162437"),
-        (QPalette.Button, "#223349"),
-        (QPalette.ButtonText, "#e4f2ff"),
-        (QPalette.Text, "#deebf8"),
-        (QPalette.Highlight, "#17655e"),
-        (QPalette.HighlightedText, "#ffffff"),
-        (QPalette.PlaceholderText, "#9eb1c8"),
-    ]:
-        palette.setColor(role, QColor(color))
-    app.setPalette(palette)
-    app.setStyleSheet("""
-    QWidget {color:#e9f1fa; selection-background-color:#20615b; selection-color:white}
-    QWidget#header, QWidget#footer {background:#101a29}
-    QWidget#panel {background:#0d1624; border-left:1px solid #2b394d}
-    QWidget#inspector {background:#1a293d; border-radius:10px}
-    QWidget#mapTools {background:#111e30; border-radius:10px}
-    QLabel#brand {font-size:20px; font-weight:bold}
-    QLabel#heading {font-weight:bold; color:#f4f8fd; font-size:15px}
-    QLabel#hint {font-size:12px; color:#adbed4}
-    QLabel#accent {font-weight:bold; color:#55dec8}
-    QLabel#status {color:#a6f3e3; background:#163338; padding:4px 10px; border-radius:6px}
-    QPushButton, QComboBox, QLineEdit, QSpinBox, QPlainTextEdit {
-      border:1px solid #314158; border-radius:7px; background:#1c2a3e; padding:3px 8px}
-    QPushButton#quiet {border:1px solid transparent; background:transparent; color:#c5d6e9}
-    QPushButton#float {background:#111e30; border-color:#334962}
-    QPushButton#primary {background:#55dfc6; color:#072d2b; font-weight:bold; border-color:#55dfc6}
-    QPushButton#primary:hover {background:#86f0db}
-    QPushButton#tool {text-align:left; padding:3px 13px}
-    QPushButton:checked, QPushButton#quiet:checked {color:#6aefd7; background:#183d43; border:1px solid #286056}
-    QPushButton:hover, QPushButton#quiet:hover, QPushButton#float:hover, QComboBox:hover {background:#2a4058; color:white}
-    QPushButton:pressed {background:#275467}
-    QPushButton:disabled,QComboBox:disabled {color:#99a9bf; background:#152132; border-color:#263349}
-    QPushButton:focus, QPushButton#quiet:focus, QPushButton#primary:focus, QPushButton#float:focus,
-    QComboBox:focus,QSpinBox:focus,QLineEdit:focus,QPlainTextEdit:focus {border:1px solid #ffc477}
-    Picker::drop-down {border:0; width:22px}
-    QTableWidget,QListWidget,QScrollArea {background:transparent; border:none; outline:none}
-    QListWidget::item:selected {background:#1c5055}
-    QScrollBar:vertical, QScrollBar:horizontal {background:transparent; border:0; width:8px; height:8px}
-    QScrollBar::handle {background:#445773; border-radius:4px; min-width:32px; min-height:32px}
-    QScrollBar::handle:hover {background:#77cbbe}
-    QScrollBar::add-line,QScrollBar::sub-line {width:0;height:0}
-    QScrollBar::add-page,QScrollBar::sub-page {background:none}
-    QToolTip {background:#223348; color:white; border:1px solid #547089; padding:4px}
-    QMenu {background:#162437; border:1px solid #41546d; padding:6px}
-    QMenu::item {padding:6px 20px}
-    QMenu::item:selected {background:#245554}
-    """)
+    apply(app, THEMES["graphite"])
 
 
 class Workspace:
     def build_workspace(self):
         self.analyzing = False
         self.settings = QSettings(str(self.db.parent / "workspace.ini"), QSettings.IniFormat)
-        self.home, outer = page(spacing=0)
-        self.setCentralWidget(self.home)
+        self.theme = THEMES["graphite"]
+        self.setMinimumSize(800, 455)
         self.map = Map(self.db)
+        self.setCentralWidget(self.map)
         self.map.area.connect(self.set_region)
         self.map.marked.connect(self.marker)
         self.map.picked.connect(self.pick)
+        self.map.raster_status.connect(self.render_message)
         self.gallery = Gallery(self)
-        self.header, head = page("header", 9)
-        outer.addWidget(self.header)
-        self.panel_button = action(
-            "", "PanelRight", self.toggle_panel, "نمایش یا بستن پنل  •  Ctrl+B", "quiet", TEAL
-        )
-        logo = label()
-        logo.setPixmap(icon("Layers", TEAL, 28).pixmap(28, 28))
-        self.pair_count = label("۰ / ۲", "accent")
-        self.compare_btn = action(
-            "قبل و بعد و تغییرات",
-            "SquareSplitHorizontal",
-            self.compare_flow,
-            "مقایسهٔ دو تصویر  •  Ctrl+Enter",
-        )
-        row(
-            head,
-            self.panel_button,
-            logo,
-            label("بانک تصویر", "brand"),
-            None,
-            action(
-                "باز کردن TIFF",
-                "FileImage",
-                self.direct,
-                "باز کردن تصویر اصلی  •  Ctrl+O",
-                "primary",
-                "#072d2b",
-            ),
-            action("افزودن پوشه", "FolderPlus", self.folder, "افزودن پوشه  •  Ctrl+Shift+O"),
-            action("شیپ‌فایل", "Layers", self.shape),
-            None,
-            self.pair_count,
-            self.compare_btn,
-            action("", "CircleHelp", self.help, "راهنما  •  F1", "quiet"),
-            spacing=9,
-        )
 
-        body = QHBoxLayout()
-        body.setSpacing(0)
-        outer.addLayout(body, 1)
-        self.panel, self.side = page("panel", 12)
-        body.addWidget(self.panel)
-        self.tabs = QButtonGroup(self)
+        self.header, head = self.floating(9)
+        self.panel_button = action("", "Crosshair", self.toggle_panel, "آرشیو  •  Ctrl+B", "logo")
+        self.panel_button.setFixedSize(40, 40)
+        self.panel_button.setIconSize(QSize(22, 22))
+        box, title = page(spacing=0)
+        title.addWidget(label("بانک تصویر", "brand"))
+        title.addWidget(label("فضای کار نقشه", "hint"))
+        row(head, self.panel_button, box, spacing=12)
+
+        self.modes, modes = self.floating(4)
+        self.base_btn = button("نقشه", lambda: self.image_mode(False))
+        self.image_btn = button("تصویر", lambda: self.image_mode(True))
+        self.compare_btn = button("قبل و بعد", self.compare_flow)
+        for btn in (self.base_btn, self.image_btn, self.compare_btn):
+            btn.setObjectName("mode")
+            btn.setFixedHeight(33)
+        self.base_btn.setCheckable(True)
+        self.image_btn.setCheckable(True)
+        self.base_btn.setChecked(True)
+        self.base_btn.setToolTip("نقشهٔ پایه")
+        self.image_btn.setToolTip("نمایش TIFF انتخابی روی نقشه  •  Ctrl+I")
+        row(modes, self.base_btn, self.image_btn, self.compare_btn, spacing=1)
+        self.offline, offline = self.floating(3)
+        self.guide = action("آفلاین", "CircleHelp", self.help, "راهنما  •  F1", "quiet", TEAL)
+        self.guide.setFixedHeight(27)
+        row(offline, self.guide)
+        self.theme_btn = action(
+            "ظاهر", "Blend", self.choose_theme, "ظاهر  •  Ctrl+T", "float", TEAL
+        )
+        self.theme_btn.setParent(self.map)
+
+        self.panel, self.side = self.floating(12, "panel")
         self.stack = QStackedWidget()
-        for index, (title, symbol) in enumerate(
-            [("آرشیو", "Archive"), ("لایه‌ها", "Layers"), ("تحلیل", "ChartNoAxesCombined")]
+        self.tabs = QButtonGroup(self)
+        self.tabs.setExclusive(False)
+        self.rail, rail = self.floating(5)
+        rail.setSpacing(2)
+        for i, (name, symbol) in enumerate(
+            [
+                ("آرشیو", "Archive"),
+                ("لایه‌ها", "Layers"),
+                ("تحلیل", "ChartNoAxesCombined"),
+                ("عکس‌ها", "Image"),
+            ]
         ):
-            tab = action(title, symbol, lambda: None, title + f"  •  Alt+{index + 1}", "quiet")
-            tab.setCheckable(True)
-            self.tabs.addButton(tab, index)
-        self.tabs.idToggled.connect(lambda i, on: self.stack.setCurrentIndex(i) if on else None)
-        row(self.side, *self.tabs.buttons(), spacing=3)
-        self.tabs.button(0).setChecked(True)
+            btn = QToolButton()
+            btn.setText(name)
+            btn.setAccessibleName(name)
+            btn.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            btn.setIconSize(QSize(18, 18))
+            btn.symbol = symbol
+            btn.setCheckable(True)
+            btn.setFixedSize(52, 49)
+            rail.addWidget(btn)
+            if i == 3:
+                self.film = btn
+                btn.setToolTip("گالری عکس‌ها  •  Ctrl+G")
+                btn.clicked.connect(self.toggle_gallery)
+            else:
+                self.tabs.addButton(btn, i)
+                btn.setToolTip(name + f"  •  Alt+{i + 1}")
+                btn.clicked.connect(lambda _, i=i: self.switch_tab(i))
         self.side.addWidget(self.stack, 1)
         self.archive_page()
         self.layer_page()
         self.analysis_page()
-
-        board, canvas = page(spacing=0)
-        body.addWidget(board, 1)
-        canvas.addWidget(self.map, 1)
         self.map_controls()
-        self.footer, foot = page("footer", 6)
-        canvas.addWidget(self.footer)
-        self.film = action(
-            "گالری تصاویر",
-            "GalleryHorizontalEnd",
-            self.toggle_gallery,
-            "نمایش یا بستن گالری  •  Ctrl+G",
-            "quiet",
-            TEAL,
-        )
-        self.film.setCheckable(True)
-        self.film.setFixedWidth(144)
-        self.credit = flexible(label("آماده‌سازی نقشه…", "hint"))
-        self.credit.setAlignment(Qt.AlignVCenter | Qt.AlignAbsolute | Qt.AlignLeft)
+        self.gallery_box, film = self.floating(5)
+        film.addWidget(self.gallery)
+        self.credit = label("آماده‌سازی نقشه…", "credit")
+        self.credit.setParent(self.map)
         self.credit.setWordWrap(True)
-        self.map.status.connect(self.credit.setText)
-
+        self.map.status.connect(self.set_credit)
+        self.raster_label = label("", "render")
+        self.raster_label.setParent(self.map)
+        self.raster_label.hide()
+        self.summary, summary = self.floating(10)
+        desc, col = page(spacing=0)
+        self.selected_name = flexible(label("", "heading"))
+        self.selected_meta = flexible(label("", "hint"))
+        col.addWidget(self.selected_name)
+        col.addWidget(self.selected_meta)
+        self.inspect_btn = action(
+            "بازرس تصویر", "ScanSearch", self.inspect_selected, kind="primary"
+        )
+        row(summary, desc, self.inspect_btn)
         self.progress = flexible(label("", "status"))
-        self.progress.hide()
-        self.progress.setMaximumHeight(48)
         self.progress.setWordWrap(True)
         self.cancel_btn = action("توقف", "X", self.stop, "توقف تحلیل و بررسی  •  Esc")
-        self.cancel_btn.hide()
-        self.notice = QTimer(self, interval=3000, singleShot=True)
-        self.notice.timeout.connect(self.progress.hide)
-        row(foot, self.film, self.credit)
-        self.activity, activity = page("footer", 4)
+        self.activity, activity = self.floating(4)
         row(activity, self.progress, self.cancel_btn)
         self.activity.hide()
+        self.notice = QTimer(self, interval=3400, singleShot=True)
         self.notice.timeout.connect(self.activity.hide)
-        canvas.addWidget(self.gallery)
-        self.activity.setParent(self.map)
-        self.activity.setObjectName("mapTools")
-        self.map.resized.connect(self.place_notice)
-        self.panel.setVisible(self.settings.value("sidebar", True, type=bool))
+        self.map.resized.connect(self.adapt)
+        self.panel.setVisible(self.settings.value("sidebar", False, type=bool))
         self.film.setChecked(self.settings.value("gallery", False, type=bool))
-        self.gallery.setVisible(self.film.isChecked() and bool(self.items))
         self.compact = None
-        self.adapt()
         self.shortcuts()
+        self.set_theme(self.settings.value("theme", "graphite"))
         self.sync_actions()
+
+    def floating(self, margin, name="floatBox"):
+        pane, layout = page(name, margin)
+        pane.setParent(self.map)
+        return pane, layout
+
+    def choose_theme(self):
+        menu = QMenu(self)
+        for key, c in THEMES.items():
+            choice = menu.addAction(
+                icon("Check" if self.theme == c else "Blend", self.theme.accent), c.title
+            )
+            choice.triggered.connect(lambda _, key=key: self.set_theme(key))
+        menu.exec(self.theme_btn.mapToGlobal(self.theme_btn.rect().bottomLeft()))
+        menu.deleteLater()
+
+    def set_theme(self, key):
+        if key not in THEMES:
+            key = "graphite"
+        self.settings.setValue("theme", key)
+        self.theme = c = THEMES[key]
+        self.map.highlight, self.map.surface, self.map.ink = c.accent, c.surface, c.ink
+        apply(QApplication.instance(), c)
+        self.theme_btn.setText("ظاهر  ·  " + c.title)
+        for btn in self.findChildren(ActionButton):
+            color = (
+                c.on_accent
+                if btn.objectName() in ("primary", "logo")
+                else c.accent
+                if btn.colored
+                else c.ink
+            )
+            btn.setIcon(icon(btn.symbol, color, btn.iconSize().width()))
+        for btn in self.rail.findChildren(QToolButton):
+            btn.setIcon(icon(btn.symbol, c.ink))
+        self.badge.setPixmap(icon("Images", c.accent, 38).pixmap(38, 38))
+        self.sync_actions()
+        self.map.update()
+
+    def switch_tab(self, index):
+        if not self.panel.isHidden() and index == self.stack.currentIndex():
+            self.toggle_panel()
+        else:
+            self.show_tab(index)
+
+    def set_credit(self, text):
+        self.credit.setText(
+            "TIFF  •  WGS 84  •  رنگ خودکار"
+            if self.map.source_row and "OpenStreetMap" not in text and "Natural Earth" not in text
+            else text
+        )
+        self.credit.setToolTip(text)
+        self.adapt()
+
+    def render_message(self, text, busy):
+        self.raster_label.setToolTip(text)
+        if text.startswith("خطا"):
+            self.feedback(text)
+        self.raster_label.setText(
+            self.raster_label.fontMetrics().elidedText(text, Qt.ElideRight, 295)
+        )
+        self.raster_label.setVisible(self.map.source_row is not None)
+        self.raster_label.adjustSize()
+        self.raster_label.resize(min(320, self.raster_label.sizeHint().width() + 5), 27)
+
+    def inspect_selected(self):
+        if self.items:
+            self.open_image()
+        else:
+            self.show_tab(0)
+
+    def image_mode(self, enabled):
+        if enabled and not self.items:
+            self.show_tab(0)
+            self.feedback("برای نمایش روی نقشه، پوشهٔ TIFF را به آرشیو اضافه کنید.")
+            enabled = False
+        if enabled:
+            item = self.row()
+            if not item["crs"] or item["manual"] or item["error"] or self.focus is None:
+                self.feedback("برای نمایش روی نقشه، تصویر با مرجع مکانی معتبر انتخاب کنید.")
+                enabled = False
+        self.image_btn.setChecked(enabled)
+        self.base_btn.setChecked(not enabled)
+        self.map.display_source(item if enabled else None)
+        if enabled and self.region is None and self.focus.area:
+            self.map.fit(self.focus.bounds)
+        if not enabled:
+            self.raster_label.hide()
+        self.set_credit(self.credit.toolTip())
+        self.overlay()
+
+    def fullscreen(self):
+        if self.isFullScreen():
+            self.showMaximized() if self.was_maximized else self.showNormal()
+        else:
+            self.was_maximized = self.isMaximized()
+            self.showFullScreen()
 
     def archive_page(self):
         panel, layout = page()
         self.stack.addWidget(panel)
+        row(
+            layout,
+            action("باز کردن TIFF", "FileImage", self.direct, "باز کردن تصویر اصلی • Ctrl+O"),
+            action(
+                "افزودن پوشه", "FolderPlus", self.folder, "افزودن پوشه • Ctrl+Shift+O", "primary"
+            ),
+        )
         self.search = QLineEdit()
         self.search.setPlaceholderText("جست‌وجوی تصویر، منطقه یا CRS")
         self.search.setClearButtonEnabled(True)
@@ -317,7 +378,7 @@ class Workspace:
         self.empty.setWordWrap(True)
         self.empty.setAlignment(Qt.AlignCenter)
         self.empty_board, empty = page("inspector", 12, 10)
-        badge = label()
+        self.badge = badge = label()
         badge.setPixmap(icon("Images", TEAL, 38).pixmap(38, 38))
         badge.setAlignment(Qt.AlignCenter)
         empty.addStretch()
@@ -385,7 +446,7 @@ class Workspace:
         self.visible.setChecked(True)
         self.visible.toggled.connect(self.overlay)
         layout.addWidget(self.visible)
-        layout.addWidget(action("افزودن شیپ‌فایل", "Layers", self.shape, kind="tool", color=TEAL))
+        layout.addWidget(action("شیپ‌فایل", "Layers", self.shape, kind="tool", color=TEAL))
         self.use_btn = action(
             "محدوده از شیپ", "SquareDashed", self.use_layer, kind="tool", color=TEAL
         )
@@ -451,37 +512,24 @@ class Workspace:
         layout.addStretch()
 
     def map_controls(self):
-        controls = QHBoxLayout(self.map)
-        controls.setContentsMargins(14, 14, 14, 14)
-        self.draw = action(
-            "رسم کادر",
-            "SquareDashed",
-            lambda: None,
-            "Shift و کشیدن برای انتخاب محدوده",
-            "float",
-            TEAL,
-        )
-        self.draw.setCheckable(True)
-        self.draw.toggled.connect(lambda value: setattr(self.map, "box", value))
-        self.draw.toggled.connect(
-            lambda on: self.draw.setText("کشیدن روی نقشه" if on else "رسم کادر")
-        )
-        self.clear_btn = action(
-            "پاک کردن کادر", "X", lambda: self.set_region(None), kind="float", color=GOLD
-        )
-        for btn in [self.draw, self.clear_btn]:
-            controls.addWidget(btn, 0, Qt.AlignTop)
-        controls.addStretch()
-        tools, layout = page("mapTools", 4, 2)
+        self.zoom_box, layout = self.floating(4)
+        layout.setSpacing(2)
         for symbol, callback, tip in [
             ("Plus", lambda: self.map.zoom(1.5), "بزرگ‌نمایی"),
             ("Minus", lambda: self.map.zoom(1 / 1.5), "کوچک‌نمایی"),
+            ("Maximize2", self.fullscreen, "تمام‌صفحه  •  F11"),
             ("Earth", self.map.world_view, "جهان"),
             ("LocateFixed", self.locate, "موقعیت تصویر"),
         ]:
             self.map_locate = action("", symbol, callback, tip, "quiet")
             layout.addWidget(self.map_locate)
-        controls.addWidget(tools, 0, Qt.AlignTop)
+        self.area_box, layout = self.floating(4)
+        self.draw = action("", "SquareDashed", lambda: None, "رسم کادر  •  Shift و کشیدن", "quiet")
+        self.draw.setCheckable(True)
+        self.draw.toggled.connect(lambda value: setattr(self.map, "box", value))
+        self.clear_btn = action("", "X", lambda: self.set_region(None), "پاک کردن کادر", "quiet")
+        layout.addWidget(self.draw)
+        layout.addWidget(self.clear_btn)
 
     def context_menu(self, pos):
         i = self.table.rowAt(pos.y())
@@ -509,6 +557,9 @@ class Workspace:
             ("Ctrl+G", self.film.click),
             ("Ctrl+Return", self.compare_flow),
             ("F1", self.help),
+            ("F11", self.fullscreen),
+            ("Ctrl+T", self.choose_theme),
+            ("Ctrl+I", lambda: self.image_mode(not self.image_btn.isChecked())),
             ("Esc", self.escape),
         ]:
             QShortcut(keys, self, activated=fn)
@@ -537,6 +588,18 @@ class Workspace:
             self.draw.setChecked(False)
         elif self.search.hasFocus():
             self.search.clear()
+        elif self.map.request.isActive() or (
+            self.map.raster.future and not self.map.raster.future.done()
+        ):
+            self.map.cancel_pixels()
+        elif not self.panel.isHidden():
+            self.toggle_panel()
+        elif self.film.isChecked():
+            self.film.click()
+        elif self.isFullScreen():
+            self.fullscreen()
+        elif self.map.source_row:
+            self.image_mode(False)
 
     def search_changed(self):
         self.search_delay.start()
@@ -548,15 +611,17 @@ class Workspace:
 
     def show_tab(self, index):
         self.panel.show()
-        self.tabs.button(index).click()
+        self.stack.setCurrentIndex(index)
+        self.adapt()
         self.tabs.button(index).setFocus()
 
     def toggle_panel(self):
         self.panel.setVisible(self.panel.isHidden())
+        self.adapt()
         self.panel_button.setFocus()
 
     def toggle_gallery(self):
-        self.gallery.setVisible(self.film.isChecked() and bool(self.items))
+        self.adapt()
         if not self.items and self.film.isChecked():
             self.feedback("گالری با اولین نتیجهٔ آرشیو باز می‌شود.")
         if self.film.isChecked() and self.items:
@@ -582,7 +647,7 @@ class Workspace:
             else 42
         )
         self.activity.setGeometry(
-            (self.map.width() - width) // 2, self.map.height() - height - 12, width, height
+            (self.map.width() - width) // 2, self.map.height() - height - 90, width, height
         )
 
     def feedback(self, text, busy=False):
@@ -592,6 +657,7 @@ class Workspace:
         self.progress.show()
         self.place_notice()
         self.activity.show()
+        self.activity.raise_()
         self.cancel_btn.setVisible(busy or self.poll.isActive() or self.analyzing)
         if not self.analyzing and not busy and not self.poll.isActive():
             self.notice.start()
@@ -615,7 +681,7 @@ class Workspace:
         )
         for i, btn in enumerate(self.area_buttons):
             btn.setEnabled(self.region is not None and (i != 0 or bool(self.items)))
-        self.pair_count.setText(fa(f"{len(self.pair)} / ۲"))
+        self.compare_btn.setText("قبل و بعد" + ("  " + fa(len(self.pair)) if self.pair else ""))
         names = "   ←   ".join(Path(self.row(i)["name"]).stem for i in self.pair)
         self.pair_names.setText(names or "دو تصویر را در آرشیو به مقایسه اضافه کنید.")
         self.compare_btn.setToolTip(names or "انتخاب دو تصویر برای مقایسه")
@@ -627,22 +693,77 @@ class Workspace:
             item = self.items[i]
             added = item["id"] in self.pair
             self.comparison.setText("حذف از مقایسه" if added else "انتخاب برای مقایسه")
-            self.comparison.setIcon(icon("Check", TEAL) if added else icon("CopyPlus"))
-            self.favorite.setIcon(icon("Star", GOLD if item["favorite"] else "#aebfd6"))
+            self.comparison.setIcon(
+                icon("Check", self.theme.accent) if added else icon("CopyPlus", self.theme.ink)
+            )
+            self.favorite.setIcon(
+                icon("Star", self.theme.accent if item["favorite"] else self.theme.muted)
+            )
+
+            self.selected_name.setText(
+                self.selected_name.fontMetrics().elidedText(
+                    Path(item["name"]).stem, Qt.ElideMiddle, 144
+                )
+            )
+            self.selected_meta.setText(
+                fa(f"{item['width'] or '—'} × {item['height'] or '—'}   ·   TIFF")
+            )
+            self.inspect_btn.setText("بازرس تصویر")
+        else:
+            self.selected_name.setText("بانک تصویر")
+            self.selected_meta.setText("انتخاب تصویر از آرشیو")
+            self.inspect_btn.setText("باز کردن آرشیو")
+        self.adapt()
 
     def adapt(self):
-        compact = self.width() < 1120 or self.height() < 625
-        if compact == self.compact:
+        if not hasattr(self, "compact"):
             return
-        self.compact = compact
-        self.panel.setFixedWidth(314 if compact else 364)
-        self.side.setContentsMargins(*([7 if compact else 12] * 4))
-        self.side.setSpacing(5 if compact else 10)
-        self.table.verticalHeader().setDefaultSectionSize(53 if compact else 62)
-        self.gallery.setFixedHeight(92 if compact else 126)
-        self.inspector.layout().setContentsMargins(*([5 if compact else 9] * 4))
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if hasattr(self, "compact"):
-            self.adapt()
+        w, h = self.map.width(), self.map.height()
+        compact = w < 1120 or h < 630
+        if self.compact != compact:
+            self.compact = compact
+            self.side.setContentsMargins(*([7 if compact else 12] * 4))
+            self.side.setSpacing(4 if compact else 10)
+            self.table.verticalHeader().setDefaultSectionSize(53 if compact else 62)
+            self.gallery.setFixedHeight(92 if compact else 126)
+            self.inspector.layout().setContentsMargins(*([5 if compact else 9] * 4))
+        gap = 10 if compact else 20
+        top = 80 if compact else 114
+        side = 318 if compact else 362
+        self.header.setGeometry(w - gap - 174, gap, 174, 63)
+        self.offline.setGeometry(gap, gap, 102, 35)
+        self.modes.setGeometry((w - 222) // 2, gap, 222, 43)
+        self.rail.setGeometry(w - gap - 64, top, 64, 214)
+        self.panel.setGeometry(w - gap - 74 - side, top, side, h - top - gap)
+        self.zoom_box.setGeometry(gap, top, 44, 188)
+        self.area_box.setGeometry(gap, top + 198, 44, 85 if self.region is not None else 44)
+        right = w - gap if self.panel.isHidden() else self.panel.x() - 10
+        self.gallery_box.setVisible(self.film.isChecked() and bool(self.items))
+        bottom = h - gap
+        if not self.gallery_box.isHidden():
+            gh = self.gallery.height() + 12
+            self.gallery_box.setGeometry(gap, bottom - gh, right - gap, gh)
+            bottom -= gh + 9
+        self.summary.setVisible(self.panel.isHidden())
+        self.summary.setGeometry(w - gap - 286, bottom - 64, 286, 64)
+        if self.summary.isVisible() and self.rail.geometry().bottom() >= bottom - 64:
+            self.summary.move(w - gap - 356, bottom - 64)
+        center = w // 2 if self.panel.isHidden() else right // 2
+        tw = self.theme_btn.sizeHint().width() + 6
+        self.theme_btn.setGeometry(center - tw // 2, bottom - 34, tw, 34)
+        cw = min(
+            center - tw // 2 - gap - 10,
+            max(130, self.credit.fontMetrics().horizontalAdvance(self.credit.text()) + 26),
+        )
+        ch = max(28, self.credit.heightForWidth(cw) + 3)
+        self.credit.setGeometry(gap, bottom - ch, cw, ch)
+        if bottom - ch < self.area_box.geometry().bottom() + 5:
+            self.area_box.move(gap + 50, top)
+        if self.zoom_box.geometry().bottom() > bottom - ch - 4:
+            self.zoom_box.move(gap, max(60, bottom - ch - 193))
+        self.raster_label.setGeometry(
+            gap, gap + 41, min(320, self.raster_label.sizeHint().width() + 5), 27
+        )
+        for i, btn in enumerate(self.tabs.buttons()):
+            btn.setChecked(not self.panel.isHidden() and i == self.stack.currentIndex())
+        self.place_notice()

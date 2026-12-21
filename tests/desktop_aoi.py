@@ -133,7 +133,7 @@ def exercise(w, mode):
                 dialog.reject()
 
     QTimer.singleShot(0, inspect)
-    click(w, "قبل و بعد و تغییرات")
+    QTest.mouseClick(w.compare_btn, Qt.LeftButton)
     if errors:
         raise errors[0]
     assert done and w.region is selected
@@ -153,6 +153,7 @@ def run(root):
     w.show()
     try:
         with patch.object(QFileDialog, "getExistingDirectory", return_value=str(folder)):
+            QTest.mouseClick(w.tabs.button(0), Qt.LeftButton)
             click(w, "افزودن پوشه")
         wait(lambda: len(w.items) == 2)
         for i in (0, 1):
@@ -165,15 +166,18 @@ def run(root):
         assert w.region is not None
         exercise(w, "map")
         with patch.object(
-            QFileDialog, "getOpenFileNames", return_value=([str(p) for p in folder.glob("areas.*")], "")
+            QFileDialog,
+            "getOpenFileNames",
+            return_value=([str(p) for p in folder.glob("areas.*")], ""),
         ):
+            QTest.mouseClick(w.tabs.button(1), Qt.LeftButton)
             click(w, "شیپ‌فایل")
         click(w, "محدوده از شیپ")
         exercise(w, "shape")
         w.save_group(dict(field="LABEL"))
         wait(lambda: w.project)
         exercise(w, "district")
-        click(w, "پاک کردن کادر")
+        QTest.mouseClick(w.clear_btn, Qt.LeftButton)
         exercise(w, "none")
         assert before == snapshot()
     finally:

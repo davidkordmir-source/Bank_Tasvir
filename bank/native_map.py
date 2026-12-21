@@ -1,21 +1,22 @@
-"""Native EPSG:4326 map. Reproject only vector features, never source pixels."""
+"""Native EPSG:4326 map with separate base, visible raster and overlay passes."""
 
 import io
-import math
 import json
+import math
 from zipfile import ZipFile
 
-from PIL import Image
 import shapely as shp
-from PySide6.QtCore import Qt, QPointF, QRectF, QTimer, Signal
-from PySide6.QtGui import QPainter, QPainterPath, QPen, QColor, QImage
+from PIL import Image
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from . import catalog
 from .geo import DATA
+from .native_raster import Frame, render
+from .native_ui import Worker
 from .planet import Planet
 from .streets import Streets
-from .native_ui import Worker
 
 
 def geometry(path, geom, xy):
@@ -163,6 +164,7 @@ def vector(p, features, stop):
 
 class Map(QWidget):
     resized = Signal()
+    raster_status = Signal(str, bool)
     area = Signal(object)
     picked = Signal(float, float)
     marked = Signal(int)
@@ -174,6 +176,15 @@ class Map(QWidget):
         self.planet = Planet(db.parent)
         self.streets = Streets(db.parent)
         self.worker = Worker(self)
+        self.raster = Worker(self)
+        self.request = QTimer(self, singleShot=True, interval=125)
+        self.request.timeout.connect(self.load_pixels)
+        self.source_row = self.raster_image = None
+        self.raster_ready = False
+        self.highlight = "#dcf684"
+        self.aoi = None
+        self.surface = "#171a1c"
+        self.ink = "#f4f4ee"
         self.timer = QTimer(self, singleShot=True, interval=120)
         self.timer.timeout.connect(self.load)
         self.center = 0, 0
@@ -191,6 +202,8 @@ class Map(QWidget):
 
     def close_map(self):
         self.timer.stop()
+        self.request.stop()
+        self.raster.close()
         self.worker.close()
         self.streets.close()
 
@@ -228,12 +241,73 @@ class Map(QWidget):
         e, s = self.point(QPointF(self.width(), self.height()))
         return max(-180, w), max(-90, s), min(180, e), min(90, n)
 
+    def display_source(self, row):
+        self.cancel_pixels()
+        self.source_row = row
+        self.raster_image = None
+        self.update()
+        if row:
+            self.request.start()
+            self.raster_status.emit("خواندن تصویر…", True)
+
+    def cancel_pixels(self):
+        self.raster.cancel()
+        self.request.stop()
+        self.raster_ready = False
+        if self.source_row:
+            self.raster_status.emit("نمایش متوقف شد • برای ادامه زوم کنید", False)
+
+    def load_pixels(self):
+        row = self.source_row
+        if row is None:
+            return
+        dpr = self.devicePixelRatioF()
+        w, h = round(self.width() * dpr), round(self.height() * dpr)
+        a, b = self.center
+        scale = self.scale * dpr
+        left = a - self.width() / 2 / self.scale
+        top = b + self.height() / 2 / self.scale
+        frame = Frame((left, top - h / scale, left + w / scale, top), w, h, dpr)
+        self.raster_status.emit("خواندن تصویر…", True)
+
+        def work(stop, send):
+            send(render([row], frame, stop, progress=send))
+
+        def receive(result):
+            if isinstance(result, int):
+                self.raster_status.emit(f"خواندن تصویر  {result}٪", True)
+                return
+            (im,), (step,), _ = result
+            self.raster_image = im, frame
+            self.raster_ready = True
+            detail = "شبکهٔ اصلی" if step == 1 else f"سطح ۱/{step}"
+            self.raster_status.emit(f"\u200e{w} × {h}  •  {detail}", False)
+            self.update()
+
+        def fail(error):
+            self.raster_image = None
+            self.raster_status.emit("خطای خواندن تصویر • " + str(error), False)
+            self.update()
+
+        self.raster.start(work, receive, fail)
+
     def refresh(self):
         self.scale = max(1, min(2e6, self.scale))
         self.center = max(-180, min(180, self.center[0])), max(-90, min(90, self.center[1]))
+        if self.source_row:
+            self.raster.cancel()
+            self.raster_ready = False
+            self.raster_status.emit("پیش‌نمایش موقت…", True)
+            self.request.start()
         self.worker.cancel()
         self.timer.start()
         self.update()
+
+    def event(self, e):
+        result = super().event(e)
+        if e.type() == QEvent.DevicePixelRatioChange and hasattr(self, "request"):
+            self.refresh()
+        return result
 
     def resizeEvent(self, e):
         self.resized.emit()
@@ -278,7 +352,7 @@ class Map(QWidget):
                 self.area.emit(box)
         elif (e.position() - self.press).manhattanLength() < 4 and abs(x) <= 180 and abs(y) <= 90:
             self.picked.emit(x, y)
-            for marker in self.markers:
+            for marker in [] if self.source_row else self.markers:
                 if (self.xy(marker["lon"], marker["lat"]) - e.position()).manhattanLength() < 14:
                     if marker["count"] == 1:
                         self.marked.emit(marker["id"])
@@ -360,14 +434,26 @@ class Map(QWidget):
                         im,
                     )
             p.setRenderHint(QPainter.Antialiasing)
+            if self.raster_image:
+                raster, frame = self.raster_image
+                l, b, r, t = frame.bounds
+                p.drawImage(QRectF(self.xy(l, t), self.xy(r, b)), raster)
             viewport = shp.box(*self.bounds())
             for geom, color in self.overlays:
                 path = QPainterPath()
                 geometry(path, geom.intersection(viewport), self.xy)
+                if geom is self.aoi:
+                    p.strokePath(
+                        path,
+                        QPen(QColor("#f6fff5" if self.highlight == "#2857DD" else "#24331a"), 3),
+                    )
+                    p.strokePath(path, QPen(QColor(self.highlight), 2.5, Qt.DashLine))
+                    p.fillPath(path, QColor("#18" + self.highlight[1:]))
+                    continue
                 p.strokePath(path, QPen(QColor(color), 2))
                 p.fillPath(path, QColor("#32" + color[1:]))
             caption = None
-            for item in self.markers:
+            for item in [] if self.source_row else self.markers:
                 pos = self.xy(item["lon"], item["lat"])
                 selected = self.selected and item["count"] == 1 and item["id"] == self.selected[0]
                 r = 16 if item["count"] > 1 else 9 if selected else 6
@@ -393,15 +479,22 @@ class Map(QWidget):
                     rect.moveTop(caption.y() + 16)
                 rect.moveLeft(max(0, min(rect.left(), self.width() - width)))
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor("#112135"))
+                p.setBrush(QColor(self.surface))
                 p.drawRoundedRect(rect, 7, 7)
-                p.setPen(QColor("#ffffff"))
+                p.setPen(QColor(self.ink))
                 p.drawText(rect, Qt.AlignCenter, title)
             if self.pin:
                 pos = self.xy(*self.pin)
-                p.setPen(QPen(QColor("#142033"), 3))
-                p.setBrush(QColor("#ffbf60"))
-                p.drawEllipse(pos, 5, 5)
+                p.setPen(QPen(QColor(self.surface), 2))
+                p.setBrush(QColor(self.highlight))
+                p.drawEllipse(pos, 7, 7)
+                if self.aoi is not None and self.aoi.covers(shp.Point(*self.pin)):
+                    tag = QRectF(pos.x() + 14, pos.y() - 14, 100, 28)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(self.surface))
+                    p.drawRoundedRect(tag, 7, 7)
+                    p.setPen(QColor(self.ink))
+                    p.drawText(tag, Qt.AlignCenter, "محدودهٔ انتخابی")
             p.setPen(Qt.NoPen)
             for y, x, k in self.points:
                 p.setBrush(QColor(["#168570", "#2173cf", "#686878", "#e34829"][k]))
