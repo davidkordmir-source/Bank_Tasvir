@@ -2,46 +2,36 @@
 
 import base64
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import shapely as shp
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication,
-    QMainWindow,
-    QWidget,
-    QSplitter,
-    QVBoxLayout,
-    QLabel,
-    QLineEdit,
-    QComboBox,
-    QCheckBox,
-    QTableWidget,
-    QTableWidgetItem,
-    QHeaderView,
-    QAbstractItemView,
     QFileDialog,
     QInputDialog,
+    QMainWindow,
     QMessageBox,
-    QPlainTextEdit,
+    QTableWidgetItem,
 )
 
-from . import __version__, analysis, catalog, coverage, districts, shapes, observations
+from . import __version__, analysis, catalog, coverage, districts, observations, shapes
 from .geo import Atlas
-from .scan import Scanner
-from .native_map import Map
-from .native_ui import Worker, bar, button, warn
-from .native_view import Photo
+from .native_gallery import details, fa
 from .native_tools import Difference, History
+from .native_ui import Worker, warn
+from .native_view import Photo
+from .native_workspace import Workspace, style
+from .scan import Scanner
 
 
-class Window(QMainWindow):
+class Window(Workspace, QMainWindow):
     def __init__(self, directory):
         super().__init__()
         self.setWindowTitle("بانک تصویر   •   " + __version__)
-        self.resize(1280, 810)
+        screen = self.screen().availableGeometry()
+        self.resize(min(1366, screen.width() - 24), min(820, screen.height() - 52))
         self.db = directory / "catalog.sqlite"
         self.atlas = Atlas()
         catalog.initialize(self.db, self.atlas)
@@ -58,117 +48,35 @@ class Window(QMainWindow):
         self.point = None
         self.pair = []
         self.items = []
-        main = QWidget()
-        self.setCentralWidget(main)
-        layout = QVBoxLayout(main)
-        title = QLabel("بانک تصویر")
-        title.setStyleSheet("font-weight:bold; font-size:21px; color:#006465")
-        self.progress = QLabel()
-        self.progress.setTextFormat(Qt.PlainText)
-        self.progress.setWordWrap(True)
-        bar(
-            layout,
-            title,
-            button("افزودن پوشه", self.folder),
-            button("بررسی مجدد", self.rescan),
-            button("باز کردن TIFF", self.direct),
-            button("شیپ‌فایل", self.shape),
-            button("محدودهٔ پروژه", self.geojson),
-            button("نقشهٔ جهانی", self.planet),
-            button("راهنما", self.help),
-        )
-        split = QSplitter()
-        layout.addWidget(split, 1)
-        archive = QWidget()
-        split.addWidget(archive)
-        right = QVBoxLayout(archive)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("نام، مسیر، منطقه یا CRS و سپس Enter")
-        self.search.returnPressed.connect(self.query)
-        self.filter = QComboBox()
-        self.filter.addItems(["همه", "★ علاقه‌ها", "بدون موقعیت"])
-        self.filter.activated.connect(lambda: self.query())
-        bar(right, self.search, self.filter, button("جست‌وجو", self.query))
-        self.groups = QComboBox()
-        self.groups.setMinimumWidth(120)
-        self.groups.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.groups.activated.connect(self.group)
-        bar(right, QLabel("دسته"), self.groups, button("ساخت دسته از شیپ‌فایل", self.create))
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["نام تصویر", "تاریخ اخذ", "متر", "هندسی"])
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        for i, size in enumerate([100, 64, 70], 1):
-            self.table.setColumnWidth(i, size)
-        self.table.verticalHeader().hide()
-        self.table.cellDoubleClicked.connect(lambda *_: self.open_image())
-        self.table.itemSelectionChanged.connect(self.select)
-        right.addWidget(self.table, 1)
-        self.count = QLabel()
-        bar(
-            right,
-            button("قبلی", lambda: self.query(self.page - 1)),
-            self.count,
-            button("بعدی", lambda: self.query(self.page + 1)),
-        )
-        bar(
-            right,
-            button("نمای اصلی ۱:۱", lambda: self.photo(self.row(), True)),
-            button("★ علاقه", self.star),
-            button("موقعیت", self.locate),
-            button("پوشش معتبر", self.measure),
-        )
-        self.comparison = button("انتخاب برای مقایسه  ۰/۲", self.add_pair)
-        bar(right, self.comparison, button("قبل و بعد و تغییرات", self.changes))
-        self.report = QPlainTextEdit()
-        self.report.setReadOnly(True)
-        self.report.setMaximumHeight(142)
-        right.addWidget(self.report)
-        frame = QWidget()
-        split.addWidget(frame)
-        left = QVBoxLayout(frame)
-        self.map = Map(self.db)
-        self.map.area.connect(self.set_region)
-        self.map.marked.connect(self.marker)
-        self.map.picked.connect(self.pick)
-        self.draw = QCheckBox("رسم کادر")
-        self.draw.toggled.connect(lambda value: setattr(self.map, "box", value))
-        self.visible = QCheckBox("شیپ")
-        self.visible.setChecked(True)
-        self.visible.toggled.connect(self.overlay)
-        bar(
-            left,
-            button("جهان", lambda: self.map.fit((-180, -90, 180, 90))),
-            self.draw,
-            button("پاک کردن کادر", lambda: self.set_region(None)),
-            self.visible,
-            button("محدوده از شیپ", self.use_layer),
-        )
-        left.addWidget(self.map, 1)
-        self.credit = QLabel()
-        self.map.status.connect(self.credit.setText)
-        self.credit.setWordWrap(True)
-        self.credit.setTextFormat(Qt.PlainText)
-        left.addWidget(self.credit)
-        self.position = QLabel("با چرخ ماوس زوم کنید • کلیک برای انتخاب نقطه • Shift و کشیدن برای کادر")
-        left.addWidget(self.position)
-        bar(
-            left,
-            button("ماشین زمان نقطه", self.timeline),
-            button("نقشهٔ کمبود", self.gaps),
-            button("پوشش با عکس کمتر", self.plan),
-        )
-        split.setSizes([525, 735])
-        bar(layout, self.progress, button("توقف تحلیل و بررسی", self.stop))
+        self.build_workspace()
         self.reload()
-        QTimer.singleShot(0, lambda: self.map.fit((-180, -90, 180, 90)))
+        QTimer.singleShot(0, self.map.world_view)
+
+    def properties(self):
+        item = self.row()
+        dialog = QMessageBox(self)
+        dialog.setTextFormat(Qt.PlainText)
+        dialog.setText(
+            item["name"]
+            + "\n"
+            + details(item)
+            + "\n"
+            + self.meta.text()
+            + "\n"
+            + item["path"]
+            + "\n"
+            + (item["error"] or "")
+        )
+        dialog.exec()
+        dialog.deleteLater()
 
     def help(self):
         QMessageBox.information(
             self,
             "راهنما",
+            "Ctrl+B پنل  •  Ctrl+G گالری  •  Ctrl+F جست‌وجو  •  Alt+1/2/3 آرشیو، لایه‌ها، تحلیل\n"
+            "Ctrl+O باز کردن  •  Ctrl+Shift+O افزودن پوشه  •  Ctrl+D علاقه  •  Alt+Enter مشخصات\n"
+            "Ctrl+Space انتخاب مقایسه  •  Ctrl+Enter مقایسه  •  Ctrl+1 نمای اصلی  •  Esc توقف\n"
             "روی تصویر دوبار کلیک کنید و در نمایشگر «۱:۱ واقعی» را بزنید. کلیک روی تصویر مقدار خام پیکسل را نشان می‌دهد.\n"
             "نتیجهٔ جست‌وجوی محدوده به ترتیب پوشش هندسی، وضوح و تاریخ است. نقاط نقشه مرکز تصاویر آرشیو با فیلتر متن و دسته‌اند.\n"
             "برای ابزارهای کامل نسخهٔ کلاسیک مانند خروجی CSV، اصلاح دستی موقعیت و مدیریت چند لایه، برنامه را ببندید و Start-BankTasvir.cmd را جدا اجرا کنید.",
@@ -192,18 +100,26 @@ class Window(QMainWindow):
         try:
             self.scanner.start(path)
             self.poll.start()
-            self.progress.setText("در حال بررسی…")
+            self.feedback("در حال بررسی…", True)
         except Exception as error:
             warn(self, error)
 
     def scanning(self):
         state = self.scanner.snapshot()
-        self.progress.setText(
-            f"بررسی {state['scanned']} فایل • خطا {state['errors']} • {state['warning']}"
-        )
-        if state["phase"] != "running":
+        running = state["phase"] == "running"
+        if not running:
             self.poll.stop()
             self.reload()
+        phase = {
+            "running": "در حال بررسی",
+            "done": "پایان بررسی",
+            "failed": "بررسی ناموفق",
+            "cancelled": "بررسی متوقف شد",
+        }[state["phase"]]
+        self.feedback(
+            f"{phase}  •  {state['scanned']} فایل  •  خطا {state['errors']}  {state['warning']}",
+            running,
+        )
 
     def reload(self):
         with catalog.connection(self.db) as db:
@@ -213,7 +129,9 @@ class Window(QMainWindow):
         for item in groups:
             self.groups.addItem(f"{item['path']}  ({item['count']})", item["id"])
         if self.project:
-            self.groups.setCurrentIndex(max(0, self.groups.findData(int(self.project.split(":")[1]))))
+            self.groups.setCurrentIndex(
+                max(0, self.groups.findData(int(self.project.split(":")[1])))
+            )
         self.query()
 
     def params(self):
@@ -225,6 +143,9 @@ class Window(QMainWindow):
         )
 
     def query(self, page=1):
+        self.search_delay.stop()
+        self.gallery.cancel()
+        self.count.setText("در حال جست‌وجو…")
         params = dict(self.params(), page=page)
         self.map.params = params.copy()
         self.map.refresh()
@@ -241,29 +162,54 @@ class Window(QMainWindow):
 
     def display(self, result):
         self.page = result["page"]
-        self.count.setText(f"{result['count']:,} تصویر • صفحهٔ {self.page} از {result['pages']}")
+        self.count.setText(
+            fa(f"{result['count']:,} تصویر   •   صفحهٔ {self.page} از {result['pages']}")
+        )
+        self.prev_btn.setEnabled(self.page > 1)
+        self.next_btn.setEnabled(self.page < result["pages"])
+        self.table.blockSignals(True)
         self.table.setRowCount(0)
         self.items = result["items"]
         self.table.setRowCount(len(self.items))
         for i, row in enumerate(self.items):
-            data = [
-                ("★ " if row["favorite"] else "") + row["name"],
-                row["acquired"] or "نامعلوم",
-                f"{row['resolution']:.3g}" if row["resolution"] else "—",
-                f"{row['coverage']:.1f}٪" if row.get("coverage") is not None else "—",
-            ]
-            for j, value in enumerate(data):
-                item = QTableWidgetItem(value)
-                item.setToolTip(row["path"])
-                self.table.setItem(i, j, item)
+            item = QTableWidgetItem(row["name"] + "  " + details(row))
+            item.setToolTip(row["path"] + "\n" + details(row))
+            self.table.setItem(i, 0, item)
+        self.table.blockSignals(False)
+        self.gallery.set_rows()
+        self.gallery.setVisible(self.film.isChecked() and bool(self.items))
+        self.table.setVisible(bool(self.items))
+        self.empty_board.setVisible(not self.items)
+        self.inspector.setVisible(bool(self.items))
+        self.pair = [identifier for identifier in self.pair if self.exists(identifier)]
         if self.items:
-            self.table.setCurrentCell(0, 0)
-        else:
-            self.report.setPlainText(
-                "برای شروع «افزودن پوشه» یا «باز کردن TIFF» را انتخاب کنید."
-                if not self.region
-                else "تصویری در محدوده پیدا نشد."
+            index = next(
+                (
+                    i
+                    for i, r in enumerate(self.items)
+                    if r["id"] == getattr(self, "keep_selected", None)
+                ),
+                0,
             )
+            self.table.setCurrentCell(index, 0)
+        else:
+            self.start_folder.setVisible(
+                self.region is None and not self.search.text() and not self.filter.currentIndex()
+            )
+            self.empty.setText(
+                "برای شروع، پوشهٔ تصاویر را اضافه کنید.\nبرای مشاهدهٔ یک فایل، «باز کردن TIFF» را بزنید."
+                if self.region is None and not self.search.text() and not self.filter.currentIndex()
+                else "تصویری پیدا نشد.\nفیلترها یا محدوده را تغییر دهید."
+            )
+            self.select()
+        self.keep_selected = None
+
+    def exists(self, identifier):
+        try:
+            self.row(identifier)
+            return True
+        except ValueError:
+            return False
 
     def row(self, identifier=None):
         if identifier is None:
@@ -272,28 +218,42 @@ class Window(QMainWindow):
                 raise ValueError("تصویری انتخاب کنید.")
             identifier = self.items[i]["id"]
         with catalog.connection(self.db) as db:
-            row = db.execute("SELECT * FROM images WHERE id=? AND root_id>0", (identifier,)).fetchone()
+            row = db.execute(
+                "SELECT * FROM images WHERE id=? AND root_id>0", (identifier,)
+            ).fetchone()
             if not row:
                 raise ValueError("تصویر دیگر در آرشیو وجود ندارد.")
             return dict(row)
 
     def select(self):
         self.focus = None
-        if self.table.currentRow() >= 0:
-            try:
-                item = self.row()
-                self.focus = analysis.footprint(item)
-                self.report.setPlainText(
-                    f"{item['path']}\n{item['width']} × {item['height']}  •  {item['crs'] or 'بدون مرجع'}  •  {item['error'] or ''}"
+        i = self.table.currentRow()
+        self.map.selected = None
+        if 0 <= i < len(self.items):
+            item = self.row()
+            self.focus = analysis.footprint(item)
+            self.map.selected = item["id"], Path(item["name"]).stem
+            self.gallery.setCurrentRow(i)
+            self.title.setText(
+                self.title.fontMetrics().elidedText(
+                    Path(item["name"]).stem, Qt.ElideMiddle, self.panel.width() - 140
                 )
-            except ValueError:
-                pass
+            )
+            self.title.setToolTip(item["path"])
+            self.title.setAccessibleName(item["name"])
+            info = f"{item['width'] or '—'} × {item['height'] or '—'}    •    {item['crs'] or 'بدون مرجع'}    •    {item['bands'] or '—'} باند"
+            self.meta.setText(
+                info if not item["error"] else "خطای خواندن  •  Alt+Enter برای جزئیات"
+            )
+            self.meta.setToolTip(item["error"] or info)
+        self.sync_actions()
         self.overlay()
 
     def star(self):
         item = self.row()
         with catalog.connection(self.db) as db:
             db.execute("UPDATE images SET favorite=1-favorite WHERE id=?", (item["id"],))
+        self.keep_selected = item["id"]
         self.query(self.page)
 
     def locate(self):
@@ -347,7 +307,9 @@ class Window(QMainWindow):
             self.map.refresh()
 
     def geojson(self):
-        path, _ = QFileDialog.getOpenFileName(self, "محدودهٔ پروژه", "", "GeoJSON (*.geojson *.json)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "محدودهٔ پروژه", "", "GeoJSON (*.geojson *.json)"
+        )
         if path:
             with open(path, "rb") as stream:
                 data = stream.read(2**20 + 1)
@@ -379,7 +341,11 @@ class Window(QMainWindow):
         self.visible.setChecked(True)
         self.overlay()
         self.map.fit(self.layer.bounds)
-        self.progress.setText(f"{layer['count']} عارضه • {layer['crs']}")
+        self.layer_info.setText(
+            Path(paths[0]).stem + f"  •  {layer['count']} عارضه • {layer['crs']}"
+        )
+        self.sync_actions()
+        self.show_tab(1)
 
     def use_layer(self):
         if self.polygon is None:
@@ -390,7 +356,9 @@ class Window(QMainWindow):
         if not self.table_data:
             raise ValueError("شیپ‌فایل چندضلعی را اضافه کنید.")
         fields = [field["name"] for field in self.table_data[0][1].choices()]
-        field, ok = QInputDialog.getItem(self, "ساخت دسته", "فیلد نام", ["نام دستی"] + fields, 0, False)
+        field, ok = QInputDialog.getItem(
+            self, "ساخت دسته", "فیلد نام", ["نام دستی"] + fields, 0, False
+        )
         if not ok:
             return
         name = ""
@@ -413,7 +381,9 @@ class Window(QMainWindow):
                 coverage.check_cancelled(stop)
             send(result["first"])
 
-        self.job.start(work, lambda first: self.show_group(first, True))
+        self.analyzing = True
+        self.feedback("در حال ساخت دسته…", True)
+        self.job.start(work, lambda first: self.show_group(first, True), self.analysis_failed)
 
     def group(self, index):
         if index == 0:
@@ -425,9 +395,15 @@ class Window(QMainWindow):
         self.set_region(shp.geometry.shape(data["geometry"]), data["key"], True)
         if reload:
             self.reload()
+            self.feedback("دسته در آرشیو ذخیره شد")
+        self.show_tab(0)
 
     def set_region(self, region, key="", fit=False):
         self.job.cancel()
+        self.analyzing = False
+        if self.cancel_btn.isVisible() and not self.poll.isActive():
+            self.feedback("محدوده تغییر کرد")
+        self.report.clear()
         self.project = key
         if not key:
             self.groups.setCurrentIndex(0)
@@ -435,6 +411,7 @@ class Window(QMainWindow):
         self.region = region
         self.layers = []
         self.map.points = []
+        self.sync_actions()
         self.overlay()
         if fit:
             self.map.fit(region.bounds)
@@ -454,7 +431,10 @@ class Window(QMainWindow):
 
     def pick(self, x, y):
         self.point = x, y
-        self.position.setText(f"طول {x:.7f}   •   عرض {y:.7f}   •   WGS 84")
+        self.position_hint.setText(f"طول {x:.7f}   •   عرض {y:.7f}   •   WGS 84")
+        self.map.pin = self.point
+        self.map.update()
+        self.sync_actions()
 
     def timeline(self):
         if not self.point:
@@ -469,8 +449,12 @@ class Window(QMainWindow):
             self.pair.remove(item["id"])
         else:
             self.pair = self.pair[-1:] + [item["id"]]
-        self.comparison.setText(f"انتخاب برای مقایسه  {len(self.pair)}/۲")
-        self.comparison.setToolTip("\n".join(self.row(i)["name"] for i in self.pair))
+        self.sync_actions()
+        self.feedback(
+            "دو تصویر آماده‌اند. «قبل و بعد و تغییرات» را بزنید."
+            if len(self.pair) == 2
+            else "مقایسه  •  " + fa(len(self.pair)) + " از ۲ تصویر"
+        )
 
     def changes(self):
         if len(self.pair) != 2:
@@ -479,11 +463,17 @@ class Window(QMainWindow):
         dialog.exec()
         dialog.deleteLater()
 
+    def analysis_failed(self, error):
+        self.analyzing = False
+        self.feedback(str(error))
+
     def area_job(self, task, done):
         if self.region is None:
             raise ValueError("کادر، دسته یا محدودهٔ پروژه را انتخاب کنید.")
         region, params = self.region, self.params()
-        self.progress.setText("محاسبه روی محدودهٔ انتخابی…")
+        self.show_tab(2)
+        self.analyzing = True
+        self.feedback("محاسبه روی محدودهٔ انتخابی…", True)
 
         def work(stop, send):
             with catalog.connection(self.db) as db:
@@ -492,13 +482,14 @@ class Window(QMainWindow):
             send(result)
 
         def finish(result):
-            self.progress.setText("پایان تحلیل")
+            self.analyzing = False
+            self.feedback("پایان تحلیل")
             self.map.points = []
             self.layers = []
             done(result)
             self.overlay()
 
-        self.job.start(work, finish, lambda exc: self.progress.setText(str(exc)))
+        self.job.start(work, finish, self.analysis_failed)
 
     def measure(self):
         item = self.row()
@@ -521,10 +512,14 @@ class Window(QMainWindow):
         self.area_job(task, done)
 
     def gaps(self):
-        date, ok = QInputDialog.getText(self, "کمبود هندسی", "حداقل تاریخ میلادی", text="2020-01-01")
+        date, ok = QInputDialog.getText(
+            self, "کمبود هندسی", "حداقل تاریخ میلادی", text="2020-01-01"
+        )
         if not ok:
             return
-        limit, ok = QInputDialog.getDouble(self, "وضوح", "حداکثر متر در پیکسل", 10, 0.001, 100000, 3)
+        limit, ok = QInputDialog.getDouble(
+            self, "وضوح", "حداکثر متر در پیکسل", 10, 0.001, 100000, 3
+        )
         if not ok:
             return
 
@@ -539,7 +534,10 @@ class Window(QMainWindow):
                 unknown="خاکستری، نامعلوم",
             )
             colors = dict(
-                zip(names, ["#eb2525", "#ea8100", "#8536cf", "#8f143e", "#219052", "#1284bf", "#888888"])
+                zip(
+                    names,
+                    ["#eb2525", "#ea8100", "#8536cf", "#8f143e", "#219052", "#1284bf", "#888888"],
+                )
             )
             self.layers = [
                 (shp.geometry.shape(v["geometry"]), colors[v["kind"]])
@@ -570,7 +568,9 @@ class Window(QMainWindow):
                 f"{r['samples']} نمونه • حداکثر ۳۲ از ۵۱۲ نامزد • بررسی {r['tested']} • خطا {len(r['problems'])}",
                 "آبی موجود • خاکستری نامعلوم یا بی‌ماسک • قرمز فاقد نمونهٔ معتبر",
             ]
-            text.extend(f"{v['name']} +{v['gain']:.2f}٪  ←  {v['total']:.2f}٪" for v in r["selected"])
+            text.extend(
+                f"{v['name']} +{v['gain']:.2f}٪  ←  {v['total']:.2f}٪" for v in r["selected"]
+            )
             self.report.setPlainText("\n".join(text))
 
         self.area_job(
@@ -582,10 +582,17 @@ class Window(QMainWindow):
 
     def stop(self):
         self.job.cancel()
+        self.analyzing = False
         self.scanner.stop.set()
-        self.progress.setText("درخواست توقف ثبت شد")
+        self.feedback("درخواست توقف ثبت شد")
 
     def closeEvent(self, event):
+        self.settings.setValue("sidebar", not self.panel.isHidden())
+        self.settings.setValue("gallery", self.film.isChecked())
+        self.settings.sync()
+        self.search_delay.stop()
+        self.gallery.cancel()
+        self.gallery.job.close()
         self.poll.stop()
         self.scanner.stop.set()
         self.job.close()
@@ -594,21 +601,6 @@ class Window(QMainWindow):
         if self.scanner.worker:
             self.scanner.worker.join()
         super().closeEvent(event)
-
-
-def style(app):
-    app.setLayoutDirection(Qt.RightToLeft)
-    app.setStyle("Fusion")
-    app.setFont(QFont("Tahoma", 10))
-    app.setStyleSheet("""
-        QWidget {color:#19364b; background:#f3f7fa}
-        QPushButton,QComboBox,QLineEdit,QSpinBox,QPlainTextEdit,QTableWidget {
-          background:white; border:1px solid #cbdce4; border-radius:5px; padding:6px}
-        QPushButton:hover {color:white; background:#006c70}
-        QHeaderView::section {background:#dbecee; padding:6px; border:none}
-        QTableWidget::item:selected {background:#006c70; color:white}
-        QToolTip {background:white; color:#17394d}
-    """)
 
 
 def run(directory):

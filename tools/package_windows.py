@@ -44,7 +44,7 @@ def qt_file(name):
     if not name.startswith("PySide6/"):
         return True
     part = name[8:]
-    modules = ("Core", "Gui", "Widgets", "OpenGL", "OpenGLWidgets")
+    modules = ("Core", "Gui", "Widgets", "OpenGL", "OpenGLWidgets", "Svg")
     return (
         part in {"plugins/platforms/qwindows.dll", "pyside6.abi3.dll"}
         or part.endswith(".py")

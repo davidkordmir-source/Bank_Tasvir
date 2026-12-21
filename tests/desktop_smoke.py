@@ -139,7 +139,9 @@ def compare(view, path, root, capture):
         flush=True,
     )
     if capture:
-        Image.fromarray(np.hstack([np.array(old), actual, expected])).save(capture / "comparison.png")
+        Image.fromarray(np.hstack([np.array(old), actual, expected])).save(
+            capture / "comparison.png"
+        )
     view.close()
 
 
@@ -149,6 +151,10 @@ def check(root, args):
     path = fixture(images)
     before = {f: hashlib.sha256(f.read_bytes()).digest() for f in images.iterdir()}
     w = Window(root)
+    if args.planet:
+        # The small Warsaw test extract contains z15 only. Fix the viewport
+        # independently of the virtual screen's default size and DPI.
+        w.resize(1366, 768)
     w.show()
     wait(lambda: w.map.base)
     with patch.object(QFileDialog, "getExistingDirectory", return_value=str(images)):
@@ -202,7 +208,9 @@ def check(root, args):
     w.map.fit((44.39, 33.31, 44.41, 33.33))
     wait(lambda: "OpenStreetMap" in w.credit.text())
     if args.planet:
-        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(args.planet.resolve()), "")):
+        with patch.object(
+            QFileDialog, "getOpenFileName", return_value=(str(args.planet.resolve()), "")
+        ):
             w.planet()
         w.map.fit((21.004, 52.2265, 21.020, 52.2335))
         wait(lambda: "Protomaps" in w.credit.text() and "OpenStreetMap" in w.credit.text())

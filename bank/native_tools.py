@@ -24,7 +24,7 @@ class History(QDialog):
     def __init__(self, parent, point):
         super().__init__(parent)
         self.setWindowTitle("ماشین زمان نقطه")
-        self.resize(700, 650)
+        self.resize(700, min(650, self.screen().availableGeometry().height() - 50))
         self.request = dict(
             lon=point[0], lat=point[1], radius=max(0.00001, min(2, 160 / parent.map.scale))
         )
@@ -34,6 +34,7 @@ class History(QDialog):
         self.items = QListWidget()
         self.items.currentRowChanged.connect(self.choose)
         self.status = QLabel()
+        self.status.setWordWrap(True)
         layout.addWidget(self.items)
         self.time = QSlider(Qt.Horizontal)
         self.time.valueChanged.connect(self.items.setCurrentRow)
@@ -116,15 +117,17 @@ class Difference(QDialog):
     def __init__(self, parent, rows, region=None):
         super().__init__(parent)
         self.setWindowTitle("قبل و بعد • نقشهٔ تغییرات")
-        self.resize(960, 780)
+        screen = self.screen().availableGeometry()
+        self.resize(min(960, screen.width() - 20), min(780, screen.height() - 50))
         self.rows = rows
         self.region = region
         self.job = Worker(self)
         self.finished.connect(lambda _: self.job.close())
         layout = QVBoxLayout(self)
+        layout.setSpacing(4)
         self.photo = QLabel()
         self.photo.setAlignment(Qt.AlignCenter)
-        self.photo.setMinimumSize(420, 240)
+        self.photo.setMinimumSize(360, 112)
         self.photo.setScaledContents(False)
         from PySide6.QtWidgets import QSizePolicy
 
@@ -145,7 +148,11 @@ class Difference(QDialog):
         self.frame = QLabel()
         self.frame.setWordWrap(True)
         bar(
-            layout, QLabel("مبنای کادر"), self.scope, button("بازنشانی نما", self.reset_view), self.frame
+            layout,
+            QLabel("مبنای کادر"),
+            self.scope,
+            button("بازنشانی نما", self.reset_view),
+            self.frame,
         )
         layout.addWidget(self.photo, 1)
         self.swipe = QSlider(Qt.Horizontal)
@@ -190,7 +197,7 @@ class Difference(QDialog):
         legend = QLabel(
             '<span style="background:#172435;color:white"> بیرون محدوده </span>  '
             '<span style="background:#9ea8b6;color:#172435"> بدون دادهٔ معتبر مشترک </span>  '
-            '<span style="color:#bd2812">قرمز، تفاوت بالای آستانه یا برابر آن</span>'
+            '<span style="color:#ff9482">قرمز، تفاوت بالای آستانه یا برابر آن</span>'
         )
         layout.addWidget(legend)
         note = QLabel(

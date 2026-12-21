@@ -80,7 +80,8 @@ class Photo(QDialog):
     def __init__(self, parent, row, one_to_one=False):
         super().__init__(parent)
         self.setWindowTitle(row["name"] + "  |  بانک تصویر")
-        self.resize(1120, 750)
+        screen = self.screen().availableGeometry()
+        self.resize(min(1120, screen.width() - 20), min(750, screen.height() - 50))
         self.one_to_one = one_to_one
         self.row = row
         self.info = None
@@ -92,6 +93,7 @@ class Photo(QDialog):
         self.layout_box = QVBoxLayout(self)
         self.details = QLabel("در حال خواندن سرآیند تصویر…")
         self.details.setTextFormat(Qt.PlainText)
+        self.details.setWordWrap(True)
         self.layout_box.addWidget(self.details)
         self.controls = QWidget()
         self.layout_box.addWidget(self.controls)
@@ -119,7 +121,8 @@ class Photo(QDialog):
             button("اعمال", self.apply),
         )
         self.status = QLabel()
-        self.status.setMinimumWidth(260)
+        self.status.setMinimumWidth(220)
+        self.status.setWordWrap(True)
         bar(
             control,
             button("کل تصویر", self.fit),
@@ -212,7 +215,9 @@ class Photo(QDialog):
 
     def offset(self):
         w, h = self.size_px()
-        return round(w / 2 - self.scale * self.center[0]), round(h / 2 - self.scale * self.center[1])
+        return round(w / 2 - self.scale * self.center[0]), round(
+            h / 2 - self.scale * self.center[1]
+        )
 
     def locate(self, point):
         a, b = self.offset()

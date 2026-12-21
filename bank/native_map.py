@@ -52,7 +52,8 @@ def atlas(p, bounds, xy, z):
                 im = QImage(tile.tobytes(), *tile.size, QImage.Format_RGBA8888)
                 p.drawImage(
                     QRectF(
-                        xy(x * step - 180, 90 - y * step), xy((x + 1) * step - 180, 90 - (y + 1) * step)
+                        xy(x * step - 180, 90 - y * step),
+                        xy((x + 1) * step - 180, 90 - (y + 1) * step),
                     ),
                     im,
                 )
@@ -68,7 +69,10 @@ def world(archive, bounds, xy, z, stop):
     def row(lat):
         return (
             count
-            * (1 - math.asinh(math.tan(math.radians(min(85.051129, max(-85.051129, lat))))) / math.pi)
+            * (
+                1
+                - math.asinh(math.tan(math.radians(min(85.051129, max(-85.051129, lat))))) / math.pi
+            )
             / 2
         )
 
@@ -93,7 +97,9 @@ def world(archive, bounds, xy, z, stop):
 
                 def project(u, v):
                     a = (x + u / extent) / count * 360 - 180
-                    b = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + v / extent) / count))))
+                    b = math.degrees(
+                        math.atan(math.sinh(math.pi * (1 - 2 * (y + v / extent) / count)))
+                    )
                     return xy(a, b)
 
                 for feature in data[layer]["features"]:
@@ -156,6 +162,7 @@ def vector(p, features, stop):
 
 
 class Map(QWidget):
+    resized = Signal()
     area = Signal(object)
     picked = Signal(float, float)
     marked = Signal(int)
@@ -178,7 +185,8 @@ class Map(QWidget):
         self.base = None
         self.drag = None
         self.box = False
-        self.setMinimumSize(320, 260)
+        self.selected = self.pin = None
+        self.setMinimumSize(320, 190)
         self.setCursor(Qt.CrossCursor)
 
     def close_map(self):
@@ -186,15 +194,28 @@ class Map(QWidget):
         self.worker.close()
         self.streets.close()
 
+    def world_view(self):
+        self.center = (0, 0)
+        self.scale = min(self.width() / 360, self.height() / 180)
+        self.refresh()
+
+    def zoom(self, factor):
+        self.scale *= factor
+        self.refresh()
+
     def fit(self, bounds):
         w, s, e, n = bounds
         self.center = (w + e) / 2, (n + s) / 2
-        self.scale = min(self.width() / max(0.0001, e - w), self.height() / max(0.0001, n - s)) * 0.88
+        self.scale = (
+            min(self.width() / max(0.0001, e - w), self.height() / max(0.0001, n - s)) * 0.88
+        )
         self.refresh()
 
     def xy(self, x, y):
         a, b = self.center
-        return QPointF(self.width() / 2 + (x - a) * self.scale, self.height() / 2 + (b - y) * self.scale)
+        return QPointF(
+            self.width() / 2 + (x - a) * self.scale, self.height() / 2 + (b - y) * self.scale
+        )
 
     def point(self, pos):
         a, b = self.center
@@ -215,6 +236,7 @@ class Map(QWidget):
         self.update()
 
     def resizeEvent(self, e):
+        self.resized.emit()
         self.refresh()
 
     def wheelEvent(self, e):
@@ -278,10 +300,11 @@ class Map(QWidget):
 
         def work(stop, send):
             im = QImage(w, h, QImage.Format_RGB32)
-            im.fill(QColor("#dcebf2" if z < 7 else "#eceae2"))
+            im.fill(QColor("#23364a" if z < 7 else "#eceae2"))
             p = QPainter(im)
             try:
                 if z < 7:
+                    p.setRenderHint(QPainter.SmoothPixmapTransform)
                     atlas(p, bounds, xy, min(z, 5))
                     title = "Natural Earth"
                 else:
@@ -322,14 +345,17 @@ class Map(QWidget):
     def paintEvent(self, e):
         p = QPainter(self)
         try:
-            p.fillRect(self.rect(), QColor("#dcebf2"))
+            p.fillRect(self.rect(), QColor("#23364a"))
             if self.base:
                 im, (a, b), s = self.base
                 pos = self.xy(a - im.width() / 2 / s, b + im.height() / 2 / s)
                 if 0.35 < self.scale / s < 2.5:
                     p.drawImage(
                         QRectF(
-                            pos.x(), pos.y(), im.width() * self.scale / s, im.height() * self.scale / s
+                            pos.x(),
+                            pos.y(),
+                            im.width() * self.scale / s,
+                            im.height() * self.scale / s,
                         ),
                         im,
                     )
@@ -340,16 +366,42 @@ class Map(QWidget):
                 geometry(path, geom.intersection(viewport), self.xy)
                 p.strokePath(path, QPen(QColor(color), 2))
                 p.fillPath(path, QColor("#32" + color[1:]))
+            caption = None
             for item in self.markers:
                 pos = self.xy(item["lon"], item["lat"])
-                p.setPen(Qt.white)
-                p.setBrush(QColor("#006a70"))
-                r = 7 if item["count"] == 1 else 16
+                selected = self.selected and item["count"] == 1 and item["id"] == self.selected[0]
+                r = 16 if item["count"] > 1 else 9 if selected else 6
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor("#44142534"))
+                p.drawEllipse(pos, r + 4, r + 4)
+                p.setPen(QPen(QColor("white"), 2))
+                p.setBrush(QColor("#ffac41" if selected else "#007a77"))
                 p.drawEllipse(pos, r, r)
                 if r == 16:
                     p.drawText(
-                        QRectF(pos.x() - 23, pos.y() - 12, 46, 24), Qt.AlignCenter, str(item["count"])
+                        QRectF(pos.x() - 23, pos.y() - 12, 46, 24),
+                        Qt.AlignCenter,
+                        str(item["count"]),
                     )
+                if selected:
+                    caption = pos
+            if caption is not None:
+                title = p.fontMetrics().elidedText(self.selected[1], Qt.ElideMiddle, 154)
+                width = p.fontMetrics().horizontalAdvance(title) + 26
+                rect = QRectF(caption.x() - width / 2, caption.y() - 48, width, 30)
+                if rect.top() < 0:
+                    rect.moveTop(caption.y() + 16)
+                rect.moveLeft(max(0, min(rect.left(), self.width() - width)))
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor("#112135"))
+                p.drawRoundedRect(rect, 7, 7)
+                p.setPen(QColor("#ffffff"))
+                p.drawText(rect, Qt.AlignCenter, title)
+            if self.pin:
+                pos = self.xy(*self.pin)
+                p.setPen(QPen(QColor("#142033"), 3))
+                p.setBrush(QColor("#ffbf60"))
+                p.drawEllipse(pos, 5, 5)
             p.setPen(Qt.NoPen)
             for y, x, k in self.points:
                 p.setBrush(QColor(["#168570", "#2173cf", "#686878", "#e34829"][k]))
