@@ -470,6 +470,7 @@ class Map(QWidget):
             def finish(im, title):
                 if not stop.is_set():
                     with catalog.connection(self.db) as db:
+                        db.set_progress_handler(lambda: int(stop.is_set()), 1000)
                         send((im, (a, b), scale, catalog.markers(db, params), title))
 
             # A change in the catalog or filters doesn't require another map decode.

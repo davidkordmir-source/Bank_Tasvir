@@ -7,13 +7,14 @@ from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import analysis, districts
+from . import analysis, districts, facets
 from .safety import local_output
 
 PAGE_SIZE = 24
 FIELDS = ("name", "path", "size", "mtime", "date", "width", "height", "bands", "dtype", "crs",
           "resolution", "lon", "lat", "west", "south", "east", "north", "country", "region",
-          "iso", "error", "manual", "root_id", "seen", "sample", "date_source", "outline", "acquired", "file_key")
+          "iso", "error", "manual", "root_id", "seen", "sample", "date_source", "outline", "acquired", "file_key",
+          "geo_state", "cloud_pct", "cloud_source", "nearby", "distance_m")
 SORTS = {"recent": "date DESC, id DESC", "oldest": "date, id",
          "size": "size DESC, id", "name": "name COLLATE NOCASE, id"}
 
@@ -29,7 +30,7 @@ CREATE TABLE IF NOT EXISTS images (
     lon REAL, lat REAL, west REAL, south REAL, east REAL, north REAL,
     country TEXT, region TEXT, iso TEXT, error TEXT, manual INTEGER,
     seen INTEGER, sample INTEGER, favorite INTEGER DEFAULT 0, date_source TEXT, outline TEXT, acquired TEXT,
-    file_key TEXT, absent INTEGER NOT NULL DEFAULT 0
+    file_key TEXT, geo_state TEXT, cloud_pct REAL, cloud_source TEXT, nearby TEXT, distance_m REAL, absent INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS no_position ON images(id)
     WHERE root_id>0 AND (west IS NULL OR manual=1 OR crs IS NULL OR crs='');
@@ -57,7 +58,8 @@ CREATE TRIGGER IF NOT EXISTS update_bounds AFTER UPDATE OF west ON images BEGIN
     {PARTS}
 END;
 """
-SCHEMA += districts.SCHEMA
+BASE_SCHEMA = SCHEMA + districts.SCHEMA
+SCHEMA = BASE_SCHEMA + facets.SCHEMA
 UPSERT = f"""
     INSERT INTO images({','.join(FIELDS)}) VALUES({','.join('?' for _ in FIELDS)})
     ON CONFLICT(path) DO UPDATE SET absent=0, {','.join(f'{key}=excluded.{key}' for key in FIELDS)}
@@ -68,6 +70,7 @@ def save_images(db, rows):
     rows = list(rows)
     db.executemany(UPSERT, (tuple(row.get(field) for field in FIELDS) for row in rows))
     districts.refresh(db, rows)
+    facets.flush(db)
 
 
 def seed_examples(db, atlas):
@@ -113,18 +116,37 @@ def connection(path):
 def initialize(path, atlas):
     with connection(path) as db:
         db.execute("PRAGMA journal_mode=WAL")
-        db.executescript(SCHEMA)
         columns = {r["name"] for r in db.execute("PRAGMA table_info(images)")}
-        for name in ("date_source", "outline", "acquired", "file_key"):
-            if name not in columns:
+        for name in ("date_source", "outline", "acquired", "file_key", "geo_state", "cloud_source", "nearby"):
+            if columns and name not in columns:
                 db.execute(f"ALTER TABLE images ADD COLUMN {name} TEXT")
-        if "absent" not in columns:
+        if columns and "distance_m" not in columns:
+            db.execute("ALTER TABLE images ADD COLUMN distance_m REAL")
+        if columns and "cloud_pct" not in columns:
+            db.execute("ALTER TABLE images ADD COLUMN cloud_pct REAL")
+        if columns and "absent" not in columns:
             db.execute("ALTER TABLE images ADD COLUMN absent INTEGER NOT NULL DEFAULT 0")
+        db.executescript(SCHEMA)
+        facets.initialize(db)
         seed_examples(db, atlas)
 
 
+def sources(db):
+    return [dict(row) for row in db.execute("""SELECT roots.*,coalesce(sum(n),0) count,
+        id NOT IN (SELECT root_id FROM paused_roots) enabled FROM roots
+        LEFT JOIN image_counts ON id=root_id WHERE id>0 GROUP BY id ORDER BY id""")]
+
+
 def summary(db, demo):
-    where = "root_id=0" if demo else "root_id>0 AND absent=0"
+    if not demo:
+        counts = facets.counts(db)
+        regions = db.execute(f"""SELECT country,iso,region,sum(n) count,min(w) w,min(s) s,
+                               max(e) e,max(north) n FROM geo_cells WHERE country!='' AND {facets.ACTIVE}
+                               GROUP BY country,region,iso ORDER BY count DESC,region""")
+        roots = sources(db)
+        return dict(**counts, districts=districts.listing(db), regions=list(map(dict,regions)),
+                    roots=roots)
+    where = "root_id=0"
     counts = db.execute(f"""SELECT count(*) total, coalesce(sum(favorite),0) favorites,
                               count(*)-count(lon) missing, coalesce(sum(size),0) size
                               FROM images WHERE {where}""").fetchone()
@@ -132,10 +154,7 @@ def summary(db, demo):
                             max(lon) e, max(lat) n
                             FROM images WHERE {where} AND country IS NOT NULL
                             GROUP BY country, region, iso ORDER BY count DESC, region""")
-    roots = db.execute("""SELECT roots.*,count(images.id) count FROM roots
-                          LEFT JOIN images ON roots.id=images.root_id AND images.absent=0
-                          WHERE roots.id>0 GROUP BY roots.id""")
-    return dict(**counts, districts=[] if demo else districts.listing(db), regions=list(map(dict, regions)), roots=list(map(dict, roots)))
+    return dict(**counts, districts=[], regions=list(map(dict, regions)), roots=sources(db))
 
 
 def parse_bounds(raw):
@@ -149,20 +168,28 @@ def parse_bounds(raw):
 
 
 def criteria(params):
-    clauses = ["root_id=0" if params.get("demo") == "1" else "root_id>0 AND absent=0"]
+    clauses = ["root_id=0"] if params.get("demo") == "1" else [facets.LIVE, facets.ACTIVE]
     values = []
     if params.get("view") == "favorites":
         clauses.append("favorite=1")
-    if params.get("view") == "missing":
-        clauses.append("lon IS NULL")
+    view = params.get("view")
+    if view == "missing":
+        clauses.append("lon IS NULL" if params.get("demo") == "1" else facets.MISSING)
+    if view == "failed":
+        clauses.append(facets.FAILED)
+    if view == "unknown":
+        clauses.append("cloud_pct IS NULL")
+    if view in ("cloudy", "estimated"):
+        clauses.append("cloud_pct >= (SELECT threshold FROM screening WHERE id=1)")
+        clauses.append("cloud_source='RGB'" if view == "estimated" else "cloud_source!='RGB'")
     for field in ("country", "region", "root_id"):
         if params.get(field):
             clauses.append(field + "=?")
             values.append(params[field])
     if query := params.get("q", "").strip():
         clauses.append("""(instr(lower(name), lower(?)) OR instr(country, ?) OR instr(region, ?)
-                          OR instr(lower(crs), lower(?)) OR instr(lower(path), lower(?)))""")
-        values.extend([query] * 5)
+                          OR instr(lower(crs), lower(?)) OR instr(lower(path), lower(?)) OR instr(lower(nearby), lower(?)))""")
+        values.extend([query] * 6)
     for key, op in (("from", ">="), ("to", "<=")):
         if params.get(key):
             clauses.append("date" + op + "?")
@@ -187,7 +214,10 @@ def criteria(params):
 
 def candidates(db, params, region, viewport=None):
     bounds = params.get("bbox") if not params.get("project") else None
-    where, args = criteria({**params, "bbox": bounds or ",".join(map(str, region.bounds))})
+    if params.get("project", "").startswith("district:"):
+        where, args = criteria({**params, "bbox": ""})
+    else:
+        where, args = criteria({**params, "bbox": bounds or ",".join(map(str, region.bounds))})
     if viewport:
         w, s, e, n = parse_bounds(viewport)
         where += " AND lon BETWEEN ? AND ? AND lat BETWEEN ? AND ?"
@@ -211,19 +241,39 @@ def select_area(db, params, region, *, viewport=None):
     params["_selected"] = True
 
 
+def unfiltered(params):
+    return (params.get("view") in ("", "all", None) and params.get("demo") != "1"
+            and not any(params.get(k) for k in ("bbox","project","_selected","country","region",
+                                                "root_id","q","from","to","bands")))
+
+
 def results(db, params):
     where, args = criteria(params)
     order = SORTS.get(params.get("sort"), SORTS["recent"])
     source = "images"
     if params.get("project","").startswith("district:"):
         district_id = int(params["project"].split(":")[1])
-        source += f" JOIN district_images ON images.id=image_id AND district_id={district_id}"
+        # Drive from the small membership index, never from a million-row date
+        # index to find a handful of scenes. Avoid building a second copy of the ID set.
+        source = "district_images CROSS JOIN images ON images.id=image_id"
+        where, args = criteria({**params, "project":"", "bbox":""})
+        where += " AND district_id=?"
+        args.append(district_id)
     elif params.get("_selected") is True:
-        source += " JOIN selected ON images.id=selected.image_id"
+        source = "selected CROSS JOIN images ON images.id=selected.image_id"
+        where, args = criteria({**params, "_selected":False, "bbox":""})
     if source != "images" and params.get("sort") == "best":
         order = """round(coverage, 8) DESC, coalesce(resolution,0)<=0, resolution,
                        CASE WHEN date_source='tiff' OR sample IS NOT NULL THEN date END DESC, id"""
-    count = db.execute(f"SELECT count(*) FROM images WHERE {where}", args).fetchone()[0]
+    view = params.get("view") or "all"
+    if view in ("all","favorites","missing","failed","unknown","estimated","cloudy") and unfiltered({**params,"view":"all"}):
+        count = facets.counts(db)["total" if view=="all" else view]
+        if view=="all" and order in (SORTS["recent"], SORTS["oldest"]):
+            source = "images INDEXED BY active_recent"
+    else:
+        count = db.execute(f"SELECT count(*) FROM {source} WHERE {where}", args).fetchone()[0]
+    if count==0:
+        return dict(count=0,page=1,pages=1,items=[])
     pages = max(1, math.ceil(count / PAGE_SIZE))
     page = max(1, min(int(params.get("page", 1)), pages))
     records = db.execute(f"SELECT * FROM {source} WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
@@ -244,6 +294,17 @@ def markers(db, params):
     where, args = criteria(params)
     step = max(0.00001, min(90, float(params["step"])))
     w, s, e, n = parse_bounds(params["viewport"])
+    if unfiltered(params) and step >= 1:
+        return facets.coarse(db, w, s, e, n, max(1, int(step)))
+    if not params.get("project") and not params.get("_selected") and not params.get("bbox") and (e-w)*(n-s)<4000:
+        # Footprints normally contain the scene centre. The centre index also
+        # handles synthetic catalogues, pinned locations and curved projections.
+        where += f" AND {facets.LOCATED}" if params.get("demo") != "1" else ""
+        if params.get("demo") != "1" and (int(e)-int(w)+3)*(int(n)-int(s)+3) <= 3000:
+            cells = [x*181+y for x in range(int(w+180),int(e+180)+1)
+                     for y in range(int(s+90),int(n+90)+1)]
+            where += f" AND {facets.CELL} IN (" + ",".join("?"*len(cells)) + ")"
+            args.extend(cells)
     sql = f"""SELECT count(*) count, min(id) id, avg(lon) lon, avg(lat) lat,
                      min(lon) AS min_lon, max(lon) AS max_lon, min(lat) AS min_lat, max(lat) AS max_lat,
                      min(name) name, min(sample) sample
@@ -259,7 +320,8 @@ def set_location(db, atlas, image_id, lon, lat):
     country, region, iso = atlas.locate(lon, lat)
     changed = db.execute("""UPDATE images SET lon=?, lat=?, west=?, east=?, south=?, north=?,
                             country=?, region=?, iso=?, manual=1, error=NULL
-                            WHERE id=? AND root_id>0 AND absent=0 AND width>0 AND (lon IS NULL OR manual=1)""",
+                            WHERE id=? AND root_id>0 AND absent=0 AND root_id NOT IN (SELECT root_id FROM paused_roots) AND width>0 AND (lon IS NULL OR manual=1)""",
                          (lon, lat, lon, lon, lat, lat, country, region, iso, image_id))
+    facets.flush(db)
     if not changed.rowcount:
         raise ValueError("موقعیت این فایل قابل ویرایش نیست.")
