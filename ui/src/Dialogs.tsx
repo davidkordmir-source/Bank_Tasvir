@@ -1,7 +1,7 @@
 import {version} from '../../package.json';
 import {ReactNode, useEffect, useRef, useState} from 'react';
 import {ArrowUpLeft, Check, Copy, Folder, FolderOpen, ImageOff, LocateFixed, MapPin, RefreshCw, Star, X} from 'lucide-react';
-import {api, faDate, Filters, normalizeNumbers, num, Photo, photoVersion, Scan, size, sprite, Summary} from './model';
+import {api, cloudLabel, faDate, Filters, normalizeNumbers, num, Photo, photoVersion, Scan, size, sprite, Summary} from './model';
 
 export function Dialog({title, close, children, wide}: {title: string; close: () => void; children: ReactNode; wide?: boolean}) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -10,7 +10,7 @@ export function Dialog({title, close, children, wide}: {title: string; close: ()
     const dialog = ref.current!;
     return () => dialog.close();
   }, []);
-  return <dialog ref={ref} aria-label={title} className={wide ? 'wide' : ''} onCancel={close}
+  return <dialog ref={ref} aria-label={title} className={wide ? 'wide' : ''} onCancel={e=>{e.preventDefault(); close();}}
     onClick={e => { if (e.target === e.currentTarget) close(); }}>
     <div className="dialog-content">
       <header><h2 dir="auto">{title}</h2><button className="plain" aria-label="بستن" onClick={close}><X size={20}/></button></header>
@@ -19,10 +19,20 @@ export function Dialog({title, close, children, wide}: {title: string; close: ()
   </dialog>;
 }
 
-export function ImportDialog({scan, roots, close, start, cancel}: {
-  scan: Scan; roots: Summary['roots']; close: () => void; start: (path: string) => Promise<void>; cancel: () => void;
+export function ImportDialog({scan, roots, close, start, cancel, changed}: {
+  changed:(added:boolean)=>void; scan: Scan; roots: Summary['roots']; close: () => void; start: (path: string) => Promise<void>; cancel: () => void;
 }) {
   const [path, setPath] = useState('');
+  async function sources(command:{paths:string[]}|{id:number;enabled:boolean}) {
+    setBusy(true);
+    setError('');
+    try {
+      await api('sources', command);
+      if ('paths' in command) setPath('');
+      changed('paths' in command);
+    } catch (e) {setError((e as Error).message);}
+    finally {setBusy(false);}
+  }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function submit(folder?: string) {
@@ -32,7 +42,7 @@ export function ImportDialog({scan, roots, close, start, cancel}: {
       if (folder !== undefined) await start(folder);
       else {
         const picked = await api<{path: string}>('choose', {});
-        if (picked.path) setPath(picked.path);
+        if (picked.path) setPath(p=>p.trim() ? p.trim()+'\n'+picked.path : picked.path);
       }
     } catch (e) {setError((e as Error).message);}
     finally {setBusy(false);}
@@ -46,16 +56,21 @@ export function ImportDialog({scan, roots, close, start, cancel}: {
         <bdi dir="ltr">{scan.folder}</bdi>
         <button className="secondary" onClick={cancel}>توقف بررسی</button>
       </div>
-      : <form onSubmit={e => {e.preventDefault(); submit(path);}}>
-        <label htmlFor="folder">مسیر پوشه</label>
+      : <form onSubmit={e => {
+          e.preventDefault();
+          const paths = path.split(/\r?\n/).map(p=>p.trim()).filter(Boolean);
+          if (paths.length===1) void submit(paths[0]);
+          else void sources({paths});
+        }}>
+        <label htmlFor="folder">مسیر پوشه‌ها • هر مسیر در یک سطر</label>
         <div className="input-row">
-          <input id="folder" value={path} dir="ltr" onChange={e => setPath(e.target.value)}
+          <textarea rows={3} id="folder" value={path} dir="ltr" onChange={e => setPath(e.target.value)}
             placeholder={scan.windows ? 'D:\\Satellite\\GeoTIFF' : '/data/GeoTIFF'}/>
           {scan.windows && <button className="secondary" type="button" disabled={busy} onClick={() => submit()}><FolderOpen size={17}/> انتخاب</button>}
         </div>
-        {error && <p className="error">{error}</p>}
         <button className="primary full" disabled={!path.trim() || busy}>شروع فهرست‌سازی</button>
       </form>}
+    {error && <p className="error" role="alert">{error}</p>}
     {scan.phase !== 'idle' && !running && <div className="report">
       <b>{scan.phase === 'failed' ? 'بررسی ناموفق بود' : scan.phase === 'done' ? 'نتیجهٔ آخرین بررسی' : 'بررسی متوقف شد'}</b>
       <p>{num(scan.scanned)} فایل بررسی شد • {num(scan.skipped)} بدون تغییر • {num(scan.errors)} نیازمند بررسی</p>
@@ -64,12 +79,15 @@ export function ImportDialog({scan, roots, close, start, cancel}: {
     </div>}
     {roots.length > 0 && <div className="source-list">
       <h3>پوشه‌های ثبت‌شده</h3>
+      <p>با قطع اتصال، تصاویر پوشه از نتایج و دسته‌ها پنهان می‌شوند. فایل‌ها و اطلاعات فهرست حفظ می‌شوند.</p>
       {roots.map(root => <div key={root.id}><Folder size={19}/><span><bdi dir="ltr">{root.path}</bdi>
-        <small>{num(root.count)} تصویر • {scan.offline.includes(root.path)
-          ? 'دسترسی ناقص است. برنامه دوباره تلاش می‌کند.' : 'همگام‌سازی خودکار'}</small></span>
-        <button title="بررسی مجدد پوشه" disabled={busy || running} className="secondary" onClick={() => submit(root.path)}>
-          <RefreshCw size={14}/> بررسی مجدد
-        </button>
+        <small>{num(root.count)} تصویر • {!root.enabled ? 'قطع‌شده' : scan.offline.includes(root.path)
+          ? 'دسترسی ناقص است. تلاش دوباره خودکار است.' : scan.checking?.includes(root.id) ? 'در حال بررسی' : 'همگام‌سازی خودکار'}</small></span>
+        {!!root.enabled && <button title="بررسی مجدد پوشه" disabled={busy || running} className="secondary" onClick={() => submit(root.path)}>
+          <RefreshCw size={14}/>
+        </button>}
+        <button className="secondary toggle-source" disabled={busy} onClick={()=>sources({id:root.id,enabled:!root.enabled})}>
+          {root.enabled ? 'قطع اتصال' : 'اتصال دوباره'}</button>
       </div>)}
     </div>}
   </Dialog>;
@@ -90,7 +108,7 @@ export function FilterDialog({filters, demo, roots, apply, close}: {
           <option value="">همه باندها</option><option value="single">تک‌باند</option><option value="multi">چندباند</option>
         </select></label>
         <label>پوشه مبدأ<select value={draft.root_id} onChange={e => setDraft({...draft,root_id:e.target.value})}>
-          <option value="">همه پوشه‌ها</option>{roots.map(r => <option key={r.id} value={r.id} dir="ltr">{r.path}</option>)}
+          <option value="">همه پوشه‌ها</option>{roots.filter(r=>r.enabled).map(r => <option key={r.id} value={r.id} dir="ltr">{r.path}</option>)}
         </select></label></>}
       <div className="actions">
         <button className="primary">اعمال فیلترها</button>
@@ -152,6 +170,13 @@ export function DetailDialog({photo, offline, windows, toggle, saved, locate, cl
           </>}
           <dt>تاریخ فایل</dt><dd>{faDate(photo.date)}</dd>
           {!demo && <>
+            {photo.nearby && photo.distance_m!=null && !photo.manual && <>
+              <dt>نزدیک‌ترین نام ثبت‌شده</dt><dd>{photo.nearby} · {num(Math.round(photo.distance_m))} متر تا مرکز تصویر</dd>
+            </>}
+            <dt>پوشش ابر</dt><dd>{cloudLabel(photo)}</dd>
+            <dt>زمین‌مرجع فایل</dt><dd>{photo.geo_state === 'failed' ? 'خطای خواندن' :
+              photo.manual ? 'فقط نقطهٔ دستی' : photo.geo_state === 'native' ? 'دارد' :
+              photo.geo_state === 'invalid' ? 'نامعتبر' : 'ندارد'}</dd>
             <dt>سیستم مختصات</dt><dd dir="ltr">{photo.crs || '—'}</dd>
             {photo.resolution !== null && <><dt>اندازه تقریبی پیکسل</dt><dd>{num(photo.resolution)} متر</dd></>}
             {!!photo.width && <><dt>ابعاد پیکسلی</dt><dd dir="ltr">{num(photo.width)} × {num(photo.height)}</dd>

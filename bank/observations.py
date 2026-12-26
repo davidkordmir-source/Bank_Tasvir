@@ -188,7 +188,7 @@ def history(db,body,budget):
         ORDER BY nullif(acquired,'') IS NULL, acquired, id""",
                       [*args,PAGE+1,(page-1)*PAGE]).fetchall()
     missing = db.execute("""SELECT count(*) FROM images INDEXED BY no_position
-        WHERE root_id>0 AND absent=0 AND (west IS NULL OR manual=1 OR crs IS NULL OR crs='')""").fetchone()[0]
+        WHERE root_id>0 AND absent=0 AND root_id NOT IN (SELECT root_id FROM paused_roots) AND (west IS NULL OR manual=1 OR crs IS NULL OR crs='')""").fetchone()[0]
     items = []
     for row in rows[:PAGE]:
         cv.check_cancelled(budget)

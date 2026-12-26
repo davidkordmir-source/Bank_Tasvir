@@ -51,7 +51,7 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(self.scan()["errors"], 2)
         with catalog.connection(self.database) as db:
             stats = catalog.summary(db, False)
-            self.assertEqual((stats["total"], stats["missing"]), (4, 2))
+            self.assertEqual((stats["total"], stats["missing"], stats["failed"]), (4, 1, 1))
             self.assertEqual(catalog.results(db, {"country": "ایران"})["count"], 2)
             utm = catalog.results(db, {"q": "32639"})["items"][0]
             self.assertAlmostEqual(utm["lon"], 51.0, places=4)

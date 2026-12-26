@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import quality
 from .geo import DATA
 from .native_basemap import BasemapControls
 from .native_gallery import TEAL, Cards, Gallery, fa, icon
@@ -308,7 +309,12 @@ class Workspace(BasemapControls):
                 else c.ink
             )
             btn.setIcon(icon(btn.symbol, color, btn.iconSize().width()))
-        self.badge.setPixmap(icon("Images", c.accent, 38).pixmap(38, 38))
+        from .startup import brand
+        if self.windowIcon().isNull():
+            self.setWindowIcon(brand())
+        self.panel_button.setIcon(self.windowIcon())
+        self.panel_button.setIconSize(QSize(36,36))
+        self.badge.setPixmap(self.windowIcon().pixmap(38,38))
         self.sync_actions()
         self.map.update()
 
@@ -425,10 +431,14 @@ class Workspace(BasemapControls):
             layout,
             self.search,
             action("", "Search", self.query, "جست‌وجو  •  Ctrl+F"),
-            action("", "RefreshCw", self.rescan, "بررسی مجدد پوشه", "quiet"),
+            action("پوشه‌ها", "FolderTree", self.manage_sources, "مدیریت پوشه‌ها  •  Ctrl+Shift+M", "quiet"),
         )
         self.filter = Picker()
-        self.filter.addItems(["همهٔ تصاویر", "علاقه‌ها", "بدون موقعیت"])
+        for key, title in quality.LABELS.items():
+            self.filter.addItem(title, key)
+        self.filter.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.filter.setMinimumContentsLength(9)
+        self.filter.view().setMinimumWidth(265)
         self.filter.activated.connect(lambda: self.query())
         self.groups = flexible(Picker())
         self.groups.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -436,7 +446,11 @@ class Workspace(BasemapControls):
         for widget, name in [(self.groups, "دسته"), (self.filter, "فیلتر")]:
             widget.setAccessibleName(name)
             widget.setFixedHeight(32)
-        row(layout, self.groups, self.filter)
+        self.manage_btn = action("", "FolderTree", self.manage_region, "ذخیره یا مدیریت محدوده  •  Ctrl+S", "quiet")
+        self.quality_btn = action("", "ChartPie", self.configure_quality, "تنظیم آستانهٔ ابر", "quiet")
+        self.groups.view().setMinimumWidth(275)
+        row(layout, self.groups, self.manage_btn)
+        row(layout, self.filter, self.quality_btn)
         self.table = QTableWidget(0, 1)
         self.table.setAccessibleName("تصاویر آرشیو")
         self.table.setItemDelegate(Cards(self))
@@ -488,6 +502,9 @@ class Workspace(BasemapControls):
         self.favorite = action("", "Star", self.star, "تغییر علاقه  •  Ctrl+D", "quiet")
         self.locator = action("", "LocateFixed", self.locate, "موقعیت تصویر روی نقشه", "quiet")
         row(info, self.title, self.locator, self.favorite)
+        self.place = flexible(label("", "accent"))
+        self.place.setTextFormat(Qt.PlainText)
+        info.addWidget(self.place)
         info.addWidget(self.meta)
         self.comparison = action(
             "انتخاب برای مقایسه",
@@ -619,6 +636,10 @@ class Workspace(BasemapControls):
         self.clear_btn = action("", "X", lambda: self.set_region(None), "پاک کردن کادر", "quiet")
         layout.addWidget(self.draw)
         layout.addWidget(self.clear_btn)
+        self.region_box, layout = self.floating(4)
+        self.region_btn = action("ذخیرهٔ محدوده", "FolderPlus", self.manage_region,
+                                 "مدیریت محدوده  •  Ctrl+S", "primary")
+        layout.addWidget(self.region_btn)
 
     def context_menu(self, pos):
         i = self.table.rowAt(pos.y())
@@ -639,6 +660,7 @@ class Workspace(BasemapControls):
     def shortcuts(self):
         for keys, fn in [
             ("Ctrl+O", self.direct),
+            ("Ctrl+S", self.manage_region),
             ("Ctrl+M", self.basemap_menu),
             ("Ctrl+0", self.map.world_view),
             ("Ctrl+9", self.map.fit_basemap),
@@ -646,6 +668,7 @@ class Workspace(BasemapControls):
             ("Ctrl+=", lambda: self.map.zoom_at(1.5)),
             ("Ctrl+-", lambda: self.map.zoom_at(1 / 1.5)),
             ("Ctrl+Shift+O", self.folder),
+            ("Ctrl+Shift+M", self.manage_sources),
             ("Ctrl+F", self.find_image),
             ("Ctrl+B", self.toggle_panel),
             ("Ctrl+G", self.film.click),
@@ -764,6 +787,8 @@ class Workspace(BasemapControls):
         self.history_btn.setEnabled(bool(self.point))
         self.groups.setToolTip(self.groups.currentText())
         self.clear_btn.setVisible(self.region is not None)
+        self.region_btn.setText("ویرایش محدوده" if self.project else "ذخیرهٔ محدوده")
+        self.region_btn.setIcon(icon("FolderTree" if self.project else "FolderPlus", self.theme.on_accent))
         pair = self.pair_rows()
         self.compare_tool.setEnabled(len(pair) == 2)
         self.scope_hint.setText(
@@ -859,6 +884,8 @@ class Workspace(BasemapControls):
         if self.summary.isVisible() and self.rail.geometry().bottom() >= bottom - 64:
             self.summary.move(w - gap - 372, bottom - 64)
         self.source_box.setGeometry(gap, bottom - 44, 148, 44)
+        self.region_box.setVisible(self.region is not None)
+        self.region_box.setGeometry(gap+156, bottom - 44, 166, 44)
         if self.area_box.geometry().bottom() >= self.source_box.y() - 6:
             self.area_box.move(gap + 52, top)
         self.raster_label.setGeometry(

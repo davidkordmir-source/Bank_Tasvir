@@ -19,7 +19,7 @@ def main():
         log = local_output(directory / "desktop.log")
         sys.stdout = sys.stderr = log.open("w", encoding="utf-8", buffering=1)
     try:
-        from bank.desktop import run
+        from bank.startup import run
 
         return run(directory)
     except Exception:

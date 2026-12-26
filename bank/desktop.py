@@ -17,7 +17,10 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__, analysis, catalog, coverage, districts, observations, shapes
+from . import facets, quality
 from .geo import Atlas
+from .native_regions import RegionControls
+from .native_sources import SourcesDialog
 from .native_gallery import details, fa, key as image_key
 from .native_tools import Difference, History
 from .native_ui import Worker, warn
@@ -27,15 +30,27 @@ from .safety import regular_file
 from .scan import Scanner
 
 
-class Window(Workspace, QMainWindow):
-    def __init__(self, directory):
+def location(item):
+    if item.get("manual"):
+        return "نقطهٔ دستی • فایل بدون مرجع"
+    if item.get("lon") is None or item.get("lat") is None:
+        return "موقعیت نامشخص"
+    area = "، ".join(filter(None,(item.get("country"),item.get("region")))) or "منطقهٔ نامشخص"
+    if item.get("nearby"):
+        area += f"  ·  نزدیک {item['nearby']} ({item['distance_m']/1000:.2f} km)"
+    return area + f"  ·  {item['lat']:.6f}, {item['lon']:.6f}"
+
+
+class Window(RegionControls, Workspace, QMainWindow):
+    def __init__(self, directory, *, prepared=None):
         super().__init__()
         self.setWindowTitle("بانک تصویر   •   " + __version__)
         screen = self.screen().availableGeometry()
         self.resize(min(1366, screen.width() - 24), min(820, screen.height() - 52))
         self.db = directory / "catalog.sqlite"
-        self.atlas = Atlas()
-        catalog.initialize(self.db, self.atlas)
+        self.atlas = prepared or Atlas()
+        if prepared is None:
+            catalog.initialize(self.db, self.atlas)
         self.scanner = Scanner(self.db, self.atlas)
         self.poll = QTimer(self, interval=350)
         self.poll.timeout.connect(self.scanning)
@@ -69,7 +84,9 @@ class Window(Workspace, QMainWindow):
             + "\n"
             + details(item)
             + "\n"
-            + self.meta.text()
+            + location(item)
+            + "\n"
+            + quality.caption(item)
             + "\n"
             + item["path"]
             + "\n"
@@ -82,6 +99,7 @@ class Window(Workspace, QMainWindow):
         QMessageBox.information(
             self,
             "راهنما",
+            "Ctrl+S ذخیره یا مدیریت محدوده • پس از رسم کادر، انتخاب شیپ یا GeoJSON\n"
             "Ctrl+T ظاهر  •  Ctrl+I تصویر روی نقشه  •  F11 تمام‌صفحه  •  Esc بستن پنل یا توقف\n"
             "Ctrl+B پنل  •  Ctrl+G گالری  •  Ctrl+F جست‌وجو  •  Alt+1/2/3 آرشیو، لایه‌ها، تحلیل\n"
             "Ctrl+M نقشهٔ پایه  •  Ctrl+0 جهان  •  Ctrl+9 نمای کامل نقشهٔ پایه  •  کلیدهای + و − برای زوم\n"
@@ -99,14 +117,10 @@ class Window(Workspace, QMainWindow):
         if path:
             self.scan(path)
 
-    def rescan(self):
-        with catalog.connection(self.db) as db:
-            roots = [r[0] for r in db.execute("SELECT path FROM roots WHERE id>0")]
-        if not roots:
-            return self.folder()
-        path, ok = QInputDialog.getItem(self, "بررسی مجدد", "پوشه", roots, 0, False)
-        if ok:
-            self.scan(path)
+    def manage_sources(self):
+        dialog = SourcesDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def scan(self, path):
         try:
@@ -166,11 +180,13 @@ class Window(Workspace, QMainWindow):
     def reload(self, live=False):
         with catalog.connection(self.db) as db:
             groups = districts.listing(db)
-            self.has_roots = bool(db.execute("SELECT 1 FROM roots WHERE id>0 LIMIT 1").fetchone())
+            self.has_roots = bool(db.execute("SELECT 1 FROM roots WHERE id>0 AND id NOT IN (SELECT root_id FROM paused_roots) LIMIT 1").fetchone())
         self.groups.clear()
         self.groups.addItem("همهٔ دسته‌ها", None)
         for item in groups:
-            self.groups.addItem(f"{item['path']}  ({item['count']})", item["id"])
+            self.groups.addItem(item["path"] + "  (" + fa(item["count"]) + ")", item["id"])
+            self.groups.setItemData(self.groups.count()-1, item["path"], Qt.UserRole + 1)
+            self.groups.setItemData(self.groups.count()-1, item, Qt.UserRole + 2)
         if self.project:
             self.groups.setCurrentIndex(
                 max(0, self.groups.findData(int(self.project.split(":")[1])))
@@ -181,7 +197,7 @@ class Window(Workspace, QMainWindow):
         return dict(
             q=self.search.text(),
             project=self.project,
-            view=["", "favorites", "missing"][self.filter.currentIndex()],
+            view=self.filter.currentData() or "all",
             sort="best" if self.region is not None else "recent",
         )
 
@@ -200,7 +216,10 @@ class Window(Workspace, QMainWindow):
                 db.set_progress_handler(lambda: int(stop.is_set()), 1000)
                 if region is not None:
                     catalog.select_area(db, params, region)
-                send(catalog.results(db, params))
+                data = catalog.results(db, params)
+                district = int(params["project"].split(":")[1]) if params["project"] else None
+                data["counts"] = facets.counts(db, district)
+                send(data)
 
         self.search_job.start(work, lambda result: self.display(result, live))
 
@@ -212,6 +231,14 @@ class Window(Workspace, QMainWindow):
             ):
                 # Never silently replace a displayed raster with a different image.
                 self.image_mode(False)
+        counts = result["counts"]
+        for i, key in enumerate(quality.LABELS):
+            title = quality.LABELS[key]
+            if key in ("cloudy", "estimated"):
+                title += " ≥ " + fa(counts["threshold"]) + "٪"
+            count = counts["total" if key=="all" else key]
+            self.filter.setItemText(i, title + "  (" + fa(f"{count:,}") + ")")
+        self.filter.setToolTip(self.filter.currentText())
         self.page = result["page"]
         self.count.setText(
             fa(f"{result['count']:,} تصویر   •   صفحهٔ {self.page} از {result['pages']}")
@@ -224,7 +251,7 @@ class Window(Workspace, QMainWindow):
         self.table.setRowCount(len(self.items))
         for i, row in enumerate(self.items):
             item = QTableWidgetItem(row["name"] + "  " + details(row))
-            item.setToolTip(row["path"] + "\n" + details(row))
+            item.setToolTip(row["path"] + "\n" + location(row) + "\n" + details(row) + "\n" + quality.caption(row))
             self.table.setItem(i, 0, item)
         self.table.blockSignals(False)
         self.gallery.set_rows()
@@ -277,7 +304,7 @@ class Window(Workspace, QMainWindow):
             identifier = self.items[i]["id"]
         with catalog.connection(self.db) as db:
             row = db.execute(
-                "SELECT * FROM images WHERE id=? AND root_id>0 AND absent=0", (identifier,)
+                "SELECT * FROM images WHERE id=? AND root_id>0 AND absent=0 AND root_id NOT IN (SELECT root_id FROM paused_roots)", (identifier,)
             ).fetchone()
             if not row:
                 raise ValueError("تصویر دیگر در آرشیو وجود ندارد.")
@@ -306,10 +333,15 @@ class Window(Workspace, QMainWindow):
             self.title.setToolTip(item["path"])
             self.title.setAccessibleName(item["name"])
             info = f"{item['width'] or '—'} × {item['height'] or '—'}    •    {item['crs'] or 'بدون مرجع'}    •    {item['bands'] or '—'} باند"
-            self.meta.setText(
-                info if not item["error"] else "خطای خواندن  •  Alt+Enter برای جزئیات"
-            )
-            self.meta.setToolTip(item["error"] or info)
+            quality_note = fa(quality.caption(item))
+            if item["geo_state"] == "failed":
+                quality_note = "خطای خواندن  •  Alt+Enter برای جزئیات"
+            elif item["manual"] or item["geo_state"] in ("missing","invalid"):
+                quality_note = "بدون مختصات فایل  ·  " + quality_note
+            self.place.setText(self.place.fontMetrics().elidedText(location(item), Qt.ElideRight, self.panel.width()-56))
+            self.place.setToolTip(location(item))
+            self.meta.setText(quality_note)
+            self.meta.setToolTip((item["error"] or info) + "\n" + quality_note)
         if self.image_btn.isChecked():
             if self.map.selected and item["crs"] and not item["manual"] and not item["error"]:
                 source = self.map.source_row
@@ -325,7 +357,7 @@ class Window(Workspace, QMainWindow):
         item = self.row()
         with catalog.connection(self.db) as db:
             db.execute(
-                "UPDATE images SET favorite=1-favorite WHERE id=? AND absent=0", (item["id"],)
+                "UPDATE images SET favorite=1-favorite WHERE id=? AND absent=0 AND root_id NOT IN (SELECT root_id FROM paused_roots)", (item["id"],)
             )
         self.keep_selected = item["id"]
         self.query(self.page)
@@ -466,13 +498,15 @@ class Window(Workspace, QMainWindow):
             self.show_group(districts.project(db, self.groups.itemData(index)))
 
     def show_group(self, data, reload=False):
-        self.set_region(shp.geometry.shape(data["geometry"]), data["key"], True)
+        self.filter.setCurrentIndex(0)
+        self.search.clear()
+        self.set_region(shp.geometry.shape(data["geometry"]), data["key"], True, query=not reload)
         if reload:
             self.reload()
             self.feedback("دسته در آرشیو ذخیره شد")
         self.show_tab(0)
 
-    def set_region(self, region, key="", fit=False):
+    def set_region(self, region, key="", fit=False, *, query=True):
         self.job.cancel()
         self.analyzing = False
         if self.cancel_btn.isVisible() and not self.poll.isActive():
@@ -491,7 +525,8 @@ class Window(Workspace, QMainWindow):
         self.overlay()
         if fit:
             self.map.fit(region.bounds)
-        self.query()
+        if query:
+            self.query()
 
     def overlay(self):
         layers = self.layers.copy()
@@ -682,9 +717,5 @@ class Window(Workspace, QMainWindow):
 
 
 def run(directory):
-    app = QApplication(sys.argv)
-    style(app)
-    window = Window(directory)
-    sys.excepthook = lambda kind, value, tb: warn(window, value)
-    window.show()
-    return app.exec()
+    from .startup import run as launch
+    return launch(directory)

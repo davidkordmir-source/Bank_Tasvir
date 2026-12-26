@@ -3,7 +3,7 @@ export type Measurement = {
   geometric:number; valid:number; samples:number; bands:number[];
   mask:boolean; nodata:boolean; alpha:boolean; measured:number;
 };
-export type District = {id:number; path:string; count:number};
+export type District = {key:string; id:number; path:string; count:number};
 export type Photo = {
   measurement?:Measurement & {project:string};
   id: number;
@@ -36,6 +36,17 @@ export type Photo = {
   manual: number | null;
   sample: number | null;
   favorite: number;
+  cloud_pct?: number|null;
+  cloud_source?: string|null;
+  geo_state?: string;
+  nearby?: string|null;
+  distance_m?: number|null;
+};
+export function cloudLabel(photo: Photo) {
+  if (photo.cloud_pct == null) return photo.cloud_source ? 'ابر نامشخص' : 'ابر بررسی نشده';
+  const source = photo.cloud_source === 'RGB' ? 'برآورد RGB با اطمینان کم' :
+    photo.cloud_source === 'QA_PIXEL' ? 'نمونهٔ QA_PIXEL' : photo.cloud_source;
+  return 'ابر ' + num(+photo.cloud_pct.toFixed(2)) + '٪ · ' + source;
 };
 export type Group = {
   count: number;
@@ -53,19 +64,27 @@ export type Results = { count: number; pages: number; page: number; items: Photo
 export type Region = { country: string; iso: string; region: string; count: number;
   w: number; s: number; e: number; n: number };
 export type Country = { name: string; iso: string; count: number; regions: Region[] };
-export type Summary = {
-  districts:District[];
+export type Counts = {
+  threshold:number;
+  cloudy:number;
+  estimated:number;
+  failed:number;
+  unknown:number;
   total: number;
   favorites: number;
   missing: number;
+};
+export type Summary = Counts & {
+  districts:District[];
   size: number;
-  roots: {id: number; path: string; count: number; last_scan: string | null}[];
+  roots: {enabled:number; id: number; path: string; count: number; last_scan: string | null}[];
   regions: Region[];
 };
 export type Scan = {
   phase: 'idle' | 'running' | 'done' | 'cancelled' | 'failed';
   revision: number;
   offline: string[];
+  checking?:number[];
   windows: boolean;
   folder: string;
   scanned: number;
@@ -76,7 +95,7 @@ export type Scan = {
   started: number;
 };
 export type Filters = {
-  view: 'all' | 'favorites' | 'missing';
+  view: keyof typeof views;
   country: string;
   region: string;
   q: string;
@@ -89,7 +108,8 @@ export type Filters = {
 export const initial: Filters = {
   view: 'all', country: '', region: '', q: '', bbox: '', from: '', to: '', bands: '', root_id: '',
 };
-export const views = {all: 'همه تصاویر', favorites: 'علاقه‌مندی‌ها', missing: 'بدون موقعیت'};
+export const views = {all: 'همه تصاویر', favorites: 'علاقه‌مندی‌ها', missing: 'بدون مختصات',
+  cloudy: 'ابری · دادهٔ فایل', estimated: 'احتمال ابر · RGB', unknown: 'ابر نامشخص', failed: 'خطای خواندن'};
 export const sorts = {best: 'بهترین تصویر برای محدوده', recent: 'جدیدترین', oldest: 'قدیمی‌ترین', name: 'نام تصویر', size: 'بیشترین حجم'};
 
 export async function api<T>(url: string, body?: object, signal?: AbortSignal): Promise<T> {

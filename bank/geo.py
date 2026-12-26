@@ -6,6 +6,8 @@ import json
 import math
 import threading
 import warnings
+from functools import lru_cache
+from zipfile import ZipFile
 from datetime import datetime
 from pathlib import Path
 
@@ -17,6 +19,7 @@ from rasterio.errors import NotGeoreferencedWarning, RasterioError
 from rasterio.warp import transform
 
 from .analysis import outline
+from .quality import assess
 from .safety import OPTIONS, open_tiff, regular_file, directory as check_directory, local_output
 
 DATA = Path(__file__).parent / "data"
@@ -35,6 +38,31 @@ class Atlas:
                 size = int.from_bytes(stream.read(4))
                 shapes.append(stream.read(size))
         self.tree = shapely.STRtree(shapely.from_wkb(shapes))
+
+        # Same Natural Earth populated places as the offline map. A point is
+        # not a settlement boundary. Only report proximity, with the distance.
+        with ZipFile(DATA / "atlas.zip") as archive:
+            self.places = json.loads(gzip.decompress(archive.read("cities.json")))
+        self.settlements = shapely.STRtree(shapely.points([(x,y) for x,y,_,_ in self.places]))
+        self.nearby = lru_cache(8192)(self._nearby)
+
+    def _nearby(self, lon, lat):
+        # Ten kilometres plus a margin to select candidates before great-circle distance.
+        reach = min(180, .1 / max(.0001,math.cos(math.radians(lat))))
+        centers = [lon]
+        if lon - reach < -180:
+            centers.append(lon+360)
+        if lon + reach > 180:
+            centers.append(lon-360)
+        best = None
+        for x in centers:
+            area = shapely.box(x-reach,lat-.1,x+reach,lat+.1)
+            for idx in self.settlements.query(area):
+                px,py,name,_ = self.places[idx]
+                distance = pixel_distance(lon,lat,px,py)
+                if name and distance <= 10000 and (best is None or distance < best[1]):
+                    best = name,distance
+        return best or (None,None)
 
     def locate(self, lon, lat):
         matches = self.tree.query(shapely.Point(lon, lat), predicate="intersects")
@@ -102,23 +130,32 @@ def acquisition_date(ds):
 
 
 def image_metadata(path, atlas):
-    meta = {"acquired": ""}
+    meta = {"acquired": "", "geo_state": "failed", "cloud_source": "unknown"}
     try:
         with open_tiff(path) as ds:
             meta.update(acquired=acquisition_date(ds), width=ds.width, height=ds.height, bands=ds.count,
                         dtype=ds.dtypes[0], crs=ds.crs.to_string() if ds.crs else "")
+            meta["geo_state"] = "invalid"
+            meta["cloud_pct"], meta["cloud_source"] = assess(ds, path)
             if stamp := ds.tags().get("TIFFTAG_DATETIME"):
                 try:
                     meta["date"] = datetime.strptime(stamp.strip(), "%Y:%m:%d %H:%M:%S").date().isoformat()
                     meta["date_source"] = "tiff"
                 except ValueError:
                     pass
-            if not ds.crs or ds.transform.is_identity or not ds.transform.determinant:
+            if not ds.crs or ds.transform.is_identity:
+                meta["geo_state"] = "missing"
                 meta["error"] = "سیستم مختصات یا تبدیل مکانی در فایل یافت نشد."
+            elif not math.isfinite(ds.transform.determinant) or not ds.transform.determinant:
+                meta["error"] = "تبدیل مکانی فایل معتبر نیست."
             else:
                 position = footprint(ds)
+                if not position.get("outline"):
+                    raise ValueError("مرز تصویر قابل تبدیل نیست.")
                 country, region, iso = atlas.locate(position["lon"], position["lat"])
-                meta.update(**position, country=country, region=region, iso=iso)
+                meta.update(**position, geo_state="native", country=country, region=region, iso=iso)
+                if iso and hasattr(atlas,"nearby"):
+                    meta["nearby"],meta["distance_m"] = atlas.nearby(position["lon"],position["lat"])
     except (RasterioError, OSError, ValueError, IndexError, OverflowError) as exc:
         meta["error"] = "خطای خواندن تصویر یا مختصات • " + str(exc)[:300]
     return meta

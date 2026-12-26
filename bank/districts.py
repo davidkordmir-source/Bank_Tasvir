@@ -6,7 +6,7 @@ from collections import defaultdict
 
 import shapely as shp
 
-from . import analysis
+from . import analysis, facets
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS districts(
@@ -48,8 +48,10 @@ def remember(db, row, region, result):
 
 
 def listing(db):
-    return [dict(r) for r in db.execute("""SELECT id,path,count(image_id) count FROM districts
-        LEFT JOIN district_images ON id=district_id GROUP BY id ORDER BY path""")]
+    return [dict(r) for r in db.execute("""SELECT districts.id,path,coalesce(n,0) count,
+        'district:' || districts.id || ':' || signature AS key FROM districts
+        LEFT JOIN (SELECT id,sum(n) n FROM district_sizes WHERE root_id NOT IN
+            (SELECT root_id FROM paused_roots) GROUP BY id) USING(id) ORDER BY path""")]
 
 
 def project(db, identifier):
@@ -57,7 +59,8 @@ def project(db, identifier):
     if not row:
         raise ValueError(EXPIRED)
     return dict(key=f"district:{identifier}:{row['signature']}", path=row["path"],
-                geometry=shp.geometry.mapping(shp.from_wkb(row["geometry"])))
+                geometry=shp.geometry.mapping(shp.from_wkb(row["geometry"])),
+                counts=facets.counts(db, identifier))
 
 
 def resolve(db, key):
@@ -74,19 +77,24 @@ def part(text):
         raise ValueError("نام دسته باید متن باشد.")
     text = unicodedata.normalize("NFC", text.strip())
     if (not 1 <= len(text) <= 120 or text in {".",".."} or "/" in text or "\\" in text
-            or any(unicodedata.category(c) == "Cc" for c in text)):
+            or not text.replace("‌", "").strip()
+            or any(unicodedata.category(c) in {"Cc", "Cs", "Cf"} and c != "‌" for c in text)):
         raise ValueError("نام یا فیلد خالی، خیلی بلند یا دارای نویسهٔ نامعتبر است.")
     return text
 
 
-def group(layer, params):
-    shapes, table = layer
-    parent = params.get("parent", "")
+def parents(parent):
     if not isinstance(parent, str) or len(parent) > 600:
         raise ValueError("مسیر والد نامعتبر است.")
     prefix = [part(p) for p in parent.split("/")] if parent.strip() else []
     if len(prefix) > 6:
         raise ValueError("حداکثر شش سطح والد دستی مجاز است.")
+    return prefix
+
+
+def group(layer, params):
+    shapes, table = layer
+    prefix = parents(params.get("parent", ""))
     keys = [params.get(k) for k in ("country", "city", "field") if params.get(k)]
     if len(set(keys)) != len(keys):
         raise ValueError("برای هر سطح فیلد متفاوتی انتخاب کنید.")
@@ -108,26 +116,40 @@ def overlap(geom, image, area):
         return analysis.percent(shared, area)
 
 
-def existing(db, geom, area):
+def existing(db, geom, area, check=lambda: None):
     west, south, east, north = geom.bounds
     rows = db.execute("""SELECT id,outline FROM images WHERE id IN
         (SELECT image_id FROM footprints WHERE east>? AND west<? AND north>? AND south<?)
         AND root_id>0 AND absent=0 AND NOT coalesce(manual,0) AND error IS NULL AND crs!='' AND outline IS NOT NULL""",
         (west, east, south, north))
     shp.prepare(geom)
-    for row in rows:
+    for index, row in enumerate(rows):
+        if index % 64 == 0:
+            check()
         value = overlap(geom, shp.from_geojson(row["outline"]), area)
         if value is not None:
             yield row["id"], value
 
 
-def create(db, layer, params):
-    groups = group(layer, params)
-    # Serialize the initial R-tree search and subsequent scanner updates.
+def _index(db, identifier, geom, area, check):
+    w,s,e,n = geom.bounds
+    db.execute("INSERT OR REPLACE INTO district_bounds VALUES(?,?,?,?,?)", (identifier,w,e,s,n))
+    db.execute("DELETE FROM district_images WHERE district_id=?", (identifier,))
+    # Stream matches to SQLite. Publication is atomic, including cancellation.
+    db.executemany("INSERT INTO district_images VALUES(?,?,?)",
+                   ((identifier, image_id, value) for image_id, value in existing(db, geom, area, check)))
+
+
+def create(db, layer, params, check=lambda: None):
+    return _save(db, group(layer, params), params.get("replace") is True, check)
+
+
+def _save(db, groups, replace, check):
     if not db.in_transaction:
         db.execute("BEGIN IMMEDIATE")
     identifiers = []
     for path, geom in groups.items():
+        check()
         area = analysis.area(geom)
         if not area > 0:
             raise ValueError("چندضلعی بدون مساحت است.")
@@ -136,18 +158,58 @@ def create(db, layer, params):
         if old and old["signature"] == stamp:
             identifiers.append(old["id"])
             continue
-        if old and params.get("replace") is not True:
+        if old and not replace:
             raise ValueError(f"مسیر «{path}» با مرز دیگری موجود است. نام را تغییر دهید یا جایگزینی را تأیید کنید.")
         identifier = db.execute("""INSERT INTO districts(path,geometry,signature,area) VALUES(?,?,?,?)
             ON CONFLICT(path) DO UPDATE SET geometry=excluded.geometry,signature=excluded.signature,
             area=excluded.area RETURNING id""", (path, geom.wkb, stamp, area)).fetchone()[0]
         identifiers.append(identifier)
-        w,s,e,n = geom.bounds
-        db.execute("INSERT OR REPLACE INTO district_bounds VALUES(?,?,?,?,?)", (identifier,w,e,s,n))
-        db.execute("DELETE FROM district_images WHERE district_id=?", (identifier,))
-        db.executemany("INSERT INTO district_images VALUES(?,?,?)",
-                       ((identifier, image_id, value) for image_id, value in existing(db, geom, area)))
+        _index(db, identifier, geom, area, check)
+    check()
     return dict(count=len(identifiers), first=project(db, identifiers[0]))
+
+
+def edit(db, params, region=None, stop=None):
+    """Create, rename, redraw or remove one named area. The caller owns the transaction."""
+    def check():
+        if stop is not None and stop.is_set():
+            raise ValueError("تغییر محدوده متوقف شد.")
+
+    check()
+    action = params.get("action")
+    if action not in ("create", "rename", "reshape", "delete"):
+        raise ValueError("عملیات دسته نامعتبر است.")
+    if action in ("create", "reshape"):
+        if (region is None or region.geom_type not in ("Polygon", "MultiPolygon")
+                or not region.is_valid or region.is_empty or not region.area
+                or not shp.box(-180, -90, 180, 90).covers(region)):
+            raise ValueError("ابتدا روی نقشه یک محدوده با مساحت مثبت انتخاب کنید.")
+    if action in ("create", "rename"):
+        path = " / ".join(parents(params.get("parent","")) + [part(params.get("name"))])
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    if action == "create":
+        return _save(db, {path:region}, False, check)["first"]
+    key = params.get("target", "")
+    if not isinstance(key, str) or not key.startswith("district:"):
+        raise ValueError(EXPIRED)
+    resolve(db, key)
+    identifier = int(key.split(":")[1])
+    old = db.execute("SELECT path FROM districts WHERE id=?", (identifier,)).fetchone()[0]
+    if old != params.get("oldPath"):
+        raise ValueError(EXPIRED)
+    if action == "delete":
+        db.execute("DELETE FROM districts WHERE id=?", (identifier,))
+        check()
+        return {"deleted": identifier}
+    if action == "rename":
+        if db.execute("SELECT 1 FROM districts WHERE path=? AND id!=?", (path, identifier)).fetchone():
+            raise ValueError("این نام در همین مسیر وجود دارد.")
+        db.execute("UPDATE districts SET path=? WHERE id=?", (path, identifier))
+    else:
+        return _save(db, {old:region}, True, check)["first"]
+    check()
+    return project(db, identifier)
 
 
 def refresh(db, rows):

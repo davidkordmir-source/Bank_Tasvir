@@ -73,7 +73,7 @@ class AreaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "legacy.sqlite"
             with catalog.connection(path) as db:
-                db.executescript(catalog.SCHEMA.replace(", date_source TEXT, outline TEXT", ""))
+                db.executescript(catalog.BASE_SCHEMA.replace(", date_source TEXT, outline TEXT", ""))
                 db.execute("INSERT INTO roots(id,path) VALUES(1,'archive')")
                 db.execute("""INSERT INTO images(root_id,name,path,lon,lat,manual,favorite)
                               VALUES(1,'photo','original',45,30,1,1)""")

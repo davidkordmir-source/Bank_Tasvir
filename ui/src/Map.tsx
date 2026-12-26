@@ -15,6 +15,7 @@ import type {Project} from './Analysis';
 import {api, Bounds, Group, num, Photo, sprite} from './model';
 
 type Props = {
+  drawRequest:number;
   windows:boolean;
   categories:Categories;
   query: string;
@@ -183,6 +184,7 @@ export function AtlasMap(props: Props) {
   const [showingStreets,setShowingStreets] = useState(false);
   const [layers, setLayers] = useState(false);
   const [draw, setDraw] = useState(false);
+  useEffect(()=>{if (props.drawRequest) setDraw(true);},[props.drawRequest]);
   const coords = useRef<HTMLSpanElement>(null);
   const callbacks = useRef(props);
   callbacks.current = props;

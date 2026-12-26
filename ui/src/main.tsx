@@ -1,17 +1,18 @@
+import brand from '../../bank/data/brand.svg?url';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {
   ArrowDownToLine, ArrowDownWideNarrow, ChevronDown, ChevronLeft, ChevronRight, CircleHelp,
-  Database, FolderPlus, Globe2, HardDrive, Images, LayoutGrid, List, MapPin, MapPinOff,
+  Cloud, CloudSun, ImageOff, PenLine, Scan as Draw, Settings2, Database, FolderPlus, Globe2, HardDrive, Images, LayoutGrid, List, MapPin, MapPinOff,
   Menu, PanelRightClose, RefreshCw, Search, SlidersHorizontal, Star, X, LocateFixed, CalendarDays, ShieldCheck,
 } from 'lucide-react';
 import {AnalysisBar, CardAnalysis, CompareDialog, GapDialog, Project} from './Analysis';
 import {ChangeDialog, Place, PlanDialog, TimeDialog} from './Observations';
-import {DistrictTree, Saved} from './Districts';
+import {DistrictTree, Saved, NamedRegionDialog, QualityDialog} from './Districts';
 import {AtlasMap} from './Map';
 import {SplitHandle} from './SplitHandle';
 import {DetailDialog, Favorite, FilterDialog, Help, ImportDialog, Preview} from './Dialogs';
-import {api, Bounds, Country, faDate, Filters, groupCountries, initial, normalizeNumbers, num, Photo, photoVersion, Results, Scan, size, sorts, Summary, views} from './model';
+import {api, Bounds, cloudLabel, Counts, Country, faDate, Filters, groupCountries, initial, normalizeNumbers, num, Photo, photoVersion, Results, Scan, size, sorts, Summary, views} from './model';
 import '@fontsource-variable/vazirmatn';
 import './style.css';
 
@@ -56,6 +57,8 @@ function App() {
   const [demo, setDemo] = useState<boolean>();
   const [filters, setFilters] = useState(initial);
   const [search, setSearch] = useState('');
+  const [drawRequest,setDrawRequest] = useState(0);
+  const [localCounts,setLocalCounts] = useState<Counts>();
   const [project, setProject] = useState<Project>();
   const [pair, setPair] = useState<Photo[]>([]);
   const area = !!project || hasArea(filters.bbox);
@@ -68,7 +71,7 @@ function App() {
   const [mobileMenu, setMobileMenu] = useState(false);
   const [collapsed,setCollapsed] = useState(false);
   const [list, setList] = useState(false);
-  const [dialog, setDialog] = useState<'import'|'filter'|'help'|'gaps'|'compare'|'plan'|'change'|'time'|''>('');
+  const [dialog, setDialog] = useState<'region'|'quality'|'import'|'filter'|'help'|'gaps'|'compare'|'plan'|'change'|'time'|''>('');
   const [detail, setDetail] = useState<Photo | null>(null);
   const [focus, setFocus] = useState<Photo | null>(null);
   const [destination, setDestination] = useState<Bounds | null>(null);
@@ -181,6 +184,15 @@ function App() {
   }, [demo,revision]);
 
   useEffect(() => {
+    setLocalCounts(undefined);
+    if (!project?.path || demo) return;
+    const controller = new AbortController();
+    api<Counts>('quality?project='+encodeURIComponent(project.key),undefined,controller.signal)
+      .then(setLocalCounts).catch(showError);
+    return () => controller.abort();
+  },[demo,project?.key,revision]);
+
+  useEffect(() => {
     if (demo === undefined) return;
     const controller = new AbortController();
     api<Results>('images?' + query + '&page=' + page + '&sort=' + sort, undefined, controller.signal)
@@ -214,9 +226,9 @@ function App() {
         const changed = recovering || scan.revision !== state.revision || scan.offline.join('\0') !== state.offline.join('\0');
         if (finished || changed) refresh();
         if (finished) setNotice(state.phase === 'done'
-          ? num(state.scanned) + ' فایل بررسی شد • ' + num(state.errors) + ' بدون موقعیت' + (state.warning ? ' • برخی مسیرها در دسترس نبودند' : '')
+          ? num(state.scanned) + ' فایل بررسی شد • ' + num(state.errors) + ' نیازمند بررسی' + (state.warning ? ' • برخی مسیرها در دسترس نبودند' : '')
           : state.warning || 'بررسی متوقف شد. همگام‌سازی خودکار ادامه دارد.');
-        if (running || changed || scan.phase !== state.phase || scan.started !== state.started) {
+        if (running || changed || String(state.checking)!==String(scan.checking) || scan.phase !== state.phase || scan.started !== state.started) {
           setScan(state);
           return;
         }
@@ -277,12 +289,7 @@ function App() {
       <div className="brand">
         <button className="plain mobile-toggle" title="منو" aria-expanded={mobileMenu} aria-controls="library"
           onClick={() => setMobileMenu(!mobileMenu)}>{mobileMenu ? <X/> : <Menu/>}</button>
-        <svg className="logo" aria-hidden="true" viewBox="0 0 44 44" fill="none">
-          <path d="M3 28.5 22 39l19-10.5M3 21.5 22 32l19-10.5" stroke="currentColor" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round"/>
-          <path d="M3 14.5Q2 14 3 13.4L21 3.2Q22 2.6 23 3.2L41 13.4Q42 14 41 14.5L23 24.7Q22 25.3 21 24.7Z" fill="currentColor"/>
-          <path d="m10 18 7-5 5 3 7-5 8 5" stroke="#092432" strokeWidth="2.1" strokeLinejoin="round"/>
-          <circle cx="21" cy="9.5" r="2" fill="#092432"/>
-        </svg>
+        <img className="logo" alt="" src={brand}/>
         <div className="wordmark"><h1>بانک تصویر</h1><span>آرشیو تصاویر ماهواره‌ای</span></div>
       </div>
       <div className="tools">
@@ -295,7 +302,7 @@ function App() {
           {search ? <button className="plain" aria-label="پاک کردن جست‌وجو" onClick={() => setSearch('')}><X size={15}/></button> : <kbd>/</kbd>}
         </div>
         <div className="spacer"/>
-        {!demo && !!summary?.roots.length
+        {!demo && summary?.roots.some(r=>r.enabled)
           ? <button className="offline" onClick={() => setDialog('import')}>
             {scan?.offline.length ? <><MapPinOff size={15}/> دسترسی ناقص به پوشه‌ها</> : <><i/> همگام‌سازی خودکار</>}
           </button>
@@ -312,18 +319,24 @@ function App() {
     </header>
     {mobileMenu && <div className="backdrop" onClick={() => setMobileMenu(false)}/>}
     <aside id="library" aria-label="کتابخانه">
-      <section className="library">
-        <h2>کتابخانه</h2>
+      <section className={'library'+(demo ? '' : ' compact')}>
+        <h2>کتابخانه{!demo && <button className="threshold" title="تنظیم آستانهٔ ابر"
+          onClick={()=>setDialog('quality')}><Settings2 size={15}/>ابر از {num(summary?.threshold ?? 20)}٪</button>}</h2>
         {(Object.keys(views) as Filters['view'][]).map(view => {
-          const Icon = {all: Images, favorites: Star, missing: MapPinOff}[view];
+          if (demo && !['all','favorites','missing'].includes(view)) return null;
+          const Icon = {all: Images, favorites: Star, missing: MapPinOff, cloudy:Cloud,
+            estimated:CloudSun, unknown:CircleHelp, failed:ImageOff}[view];
           const count = view === 'all' ? summary?.total : summary?.[view];
           const selected = !project?.path && !filters.country && filters.view === view;
-          return <button key={view} className={selected ? 'active' : ''} aria-current={selected ? 'page' : undefined}
+          return <button key={view} data-view={view} className={selected ? 'active' : ''} aria-current={selected ? 'page' : undefined}
             onClick={() => {update({...initial,view}); setMobileMenu(false);}}>
             <Icon size={18}/><span>{views[view]}</span><small>{num(count ?? 0)}</small>
           </button>;
         })}
       </section>
+      {!demo && <button className="draw-region" disabled={timePick || !!pickFor}
+        onClick={()=>{setHiddenMap(false); setMobileMenu(false); setDrawRequest(n=>n+1);}}>
+        <Draw size={17}/> محدودهٔ تازه روی نقشه</button>}
       {!demo && <DistrictTree items={summary?.districts ?? []} current={project?.path}
         choose={id=>api<Project>('district?id='+id).then(openDistrict).catch(showError)}/>}
       <div className="tree-title"><h2>مناطق جغرافیایی</h2><span>{num(countries.length)} کشور</span></div>
@@ -341,7 +354,7 @@ function App() {
       </div>
     </aside>
     <main className={expanded ? 'expanded' : hiddenMap ? 'no-map' : ''}>
-      {demo !== undefined && <AtlasMap windows={!!scan?.windows} categories={{items:summary?.districts ?? [],saved}} query={query} onProject={loadProject} bbox={filters.bbox} project={project?.geometry} focus={focus} expanded={expanded}
+      {demo !== undefined && <AtlasMap drawRequest={drawRequest} windows={!!scan?.windows} categories={{items:summary?.districts ?? [],saved}} query={query} onProject={loadProject} bbox={filters.bbox} project={project?.geometry} focus={focus} expanded={expanded}
         destination={destination} highlighted={highlighted} onHighlight={setHighlighted} picking={!!pickFor||timePick} timePick={timePick} onPick={(latlng,radius) => {
           if(timePick) {
             setTimePick(false);
@@ -387,9 +400,16 @@ function App() {
           </div>
         </div>
         <div ref={gallery} className="gallery">
-          {project?.path && <div className="district-banner">
-            <b>{project.path.split(' / ').join(' ← ')}</b>
-            عضویت بر اساس اشتراک مساحتی است. پیکسل‌های معتبر فقط با سنجش جداگانه بررسی می‌شوند.
+          {area && !demo && <div className="district-banner">
+            <div><b>{project?.path?.split(' / ').join(' ← ') || 'محدودهٔ انتخابی'}</b>
+              {project?.path ? 'عضویت براساس اشتراک مساحتی است.' : 'برای دسترسی دوباره به تصاویر این محدوده، آن را نام‌گذاری کنید.'}</div>
+            {project?.path && <select aria-label="فیلتر در محدوده" value={filters.view}
+              onChange={e=>update({view:e.target.value as Filters['view']})}>
+              {(['all','favorites','cloudy','estimated','unknown'] as const).map(v=>
+                <option key={v} value={v}>{views[v]} {localCounts ? ' · '+num(localCounts[v==='all'?'total':v]) : ''}</option>)}
+            </select>}
+            <button className="secondary edit-region" onClick={()=>setDialog('region')}>
+              <PenLine size={15}/>{project?.path ? 'ویرایش محدوده' : 'ذخیرهٔ محدوده'}</button>
           </div>}
           {area && <p className="ranking">
             {sort === 'best' && 'اولویت با پوشش بیشتر، سپس پیکسل کوچک‌تر و در پایان تاریخ جدیدتر است. '}
@@ -408,10 +428,14 @@ function App() {
               onMouseEnter={()=>setHighlighted(photo.id)} onMouseLeave={()=>setHighlighted(undefined)}
               onFocus={()=>setHighlighted(photo.id)} onBlur={()=>setHighlighted(undefined)}>
               <button className="card" onClick={() => setDetail(photo)}>
-                <div className="thumb"><Preview offline={offline(photo)} photo={photo}/></div>
+                <div className="thumb"><Preview offline={offline(photo)} photo={photo}/>
+                  {!demo && !list && photo.cloud_pct != null && <span className="cloud-chip" title={cloudLabel(photo)}>
+                    <Cloud size={13}/>{num(+photo.cloud_pct.toFixed(1))}٪ {photo.cloud_source==='RGB' ? 'برآورد' :
+                      photo.cloud_source==='QA_PIXEL' ? 'QA' : 'فایل'}</span>}
+                </div>
                 <div className="caption">
                   <strong dir="auto" title={photo.name}>{photo.name}</strong>
-                  <span><MapPin size={14}/>{photo.country || 'بدون موقعیت'}{photo.region && '، ' + photo.region}</span>
+                  <span><MapPin size={14}/>{photo.country || 'بدون موقعیت'}{photo.region && '، ' + photo.region}{photo.nearby && !photo.manual && ' · نزدیک ' + photo.nearby}</span>
                 </div>
                 <time dateTime={photo.date}><CalendarDays size={13}/>{faDate(photo.date)}</time>
               </button>
@@ -431,7 +455,18 @@ function App() {
         </div>
       </div>
     </main>
-    {dialog === 'import' && scan && <ImportDialog scan={scan} roots={summary?.roots ?? []} start={start}
+    {dialog === 'region' && <NamedRegionDialog items={summary?.districts ?? []} project={project} bbox={filters.bbox}
+      close={()=>setDialog('')} done={p=>{
+        if (p) openDistrict(p);
+        else {update(initial); refresh(); setNotice('محدوده حذف شد. همهٔ تصاویر در آرشیو باقی ماندند.');}
+      }}/>}
+    {dialog === 'quality' && <QualityDialog threshold={summary?.threshold ?? 20}
+      close={()=>setDialog('')} done={()=>{refresh();setMobileMenu(false);}}/>}
+    {dialog === 'import' && scan && <ImportDialog scan={scan} changed={added=>{
+      if (added) {setDialog(''); changeArchive(false);}
+      if (filters.root_id) update({root_id:''});
+      refresh();
+    }} roots={summary?.roots ?? []} start={start}
       cancel={() => api('cancel',{}).catch(showError)} close={() => setDialog('')}/>}
     {dialog === 'filter' && <FilterDialog filters={filters} demo={!!demo} roots={summary?.roots ?? []}
       apply={({from,to,bands,root_id}) => update({from,to,bands,root_id})} close={() => setDialog('')}/>}

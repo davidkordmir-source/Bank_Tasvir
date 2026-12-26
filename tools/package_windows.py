@@ -106,6 +106,7 @@ def bundle(output, runtime, wheels, split_map=False):
         write("licenses/" + module.replace("/", "-") + ".txt", license_file.read_bytes())
     for name in ("Qt.txt", "LGPL-3", "GPL-3"):
         write("licenses/" + name, (ROOT / "docs/desktop" / name).read_bytes())
+    write("BankTasvir.ico", (OUT / "BankTasvir.ico").read_bytes())
     write("BankTasvir.exe", (OUT / "BankTasvir.exe").read_bytes())
     write("desktop.py", (ROOT / "desktop.py").read_bytes())
     write(
@@ -124,12 +125,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split-map", action="store_true",
                         help="Package the NASA GeoTIFF as 64 MiB volumes for GitHub download archives")
+    parser.add_argument("--installer",action="store_true",
+                        help="Include the NSIS offline per-user installer next to the portable app")
     args = parser.parse_args()
     if args.split_map and not (ROOT / "bank/data/satellite.tif").is_file():
         sys.exit("Build satellite.tif before packaging the complete distribution.")
     if not (ROOT / "bank/web/index.html").exists():
         sys.exit("Run npm ci and npm run build first.")
     OUT.mkdir(exist_ok=True)
+    from windows_brand import resources
+    version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+    resource = resources(OUT,version)
     subprocess.run(
         [
             sys.executable,
@@ -142,6 +148,7 @@ def main():
             "-s",
             "-Wl,--subsystem,windows",
             str(ROOT / "tools/desktop.c"),
+            str(resource),
             "-o",
             str(OUT / "BankTasvir.exe"),
             "-luser32",
@@ -149,7 +156,6 @@ def main():
         check=True,
     )
     runtime = download_runtime()
-    version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
     target = OUT / f"BankTasvir-v{version}-Windows-x64.zip"
     with tempfile.TemporaryDirectory(dir=OUT) as work:
         staging = Path(work)
@@ -177,6 +183,11 @@ def main():
         )
         with ZipFile(staging / target.name, "w", compression=ZIP_DEFLATED) as output:
             bundle(output, runtime, staging, args.split_map)
+        if args.installer:
+            from windows_installer import build
+            setup = build(staging/target.name,version,staging)
+            with ZipFile(staging / target.name,"a") as archive:
+                archive.write(setup,"BankTasvir/Setup-BankTasvir.exe")
         with ZipFile(staging / target.name) as archive:
             if bad := archive.testzip():
                 raise ValueError("Invalid archive entry: " + bad)

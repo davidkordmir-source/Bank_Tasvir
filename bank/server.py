@@ -17,7 +17,7 @@ from urllib.parse import parse_qsl, urlsplit
 import shapely
 from rasterio.errors import RasterioError
 
-from . import analysis, catalog, coverage, districts, observations, planet, shapes
+from . import analysis, catalog, coverage, districts, facets, observations, planet, quality, shapes
 from .basemap import Basemap, FORMATS
 from .safety import regular_file, TIFF_EXTENSIONS
 from .change_jobs import ChangeJobs
@@ -30,7 +30,7 @@ WEB = Path(__file__).parent / "web"
 ASSETS = {"map.json", "bmng.jpg", "examples.png"}
 EXPORT_FIELDS = ["name", "path", "country", "region", "lon", "lat", "west", "south", "east",
               "north", "crs", "resolution", "width", "height", "bands", "size", "date",
-              "favorite", "manual", "error"]
+              "favorite", "manual", "error", "geo_state", "nearby", "distance_m", "cloud_pct", "cloud_source"]
 
 
 def geometry(row):
@@ -86,7 +86,7 @@ def choose_directory():
 
 
 def get_image(db, image_id):
-    row = db.execute("SELECT * FROM images WHERE id=? AND absent=0", (image_id,)).fetchone()
+    row = db.execute("SELECT * FROM images WHERE id=? AND absent=0 AND root_id NOT IN (SELECT root_id FROM paused_roots)", (image_id,)).fetchone()
     if not row:
         raise ValueError("تصویر در فهرست یافت نشد.")
     return dict(row)
@@ -107,6 +107,7 @@ class LocalServer(ThreadingHTTPServer):
         self.project_lock = threading.Lock()
         self.coverage_lock = threading.Lock()
         self.coverage_jobs = {}
+        self.region_jobs = {}
         self.changes = ChangeJobs()
         self.shape_worker = threading.BoundedSemaphore(1)
         self.planet = planet.Planet(directory)
@@ -135,6 +136,9 @@ class LocalServer(ThreadingHTTPServer):
             self.slots.release()
 
     def server_close(self):
+        with self.project_lock:
+            for event in self.region_jobs.values():
+                event.set()
         self.scanner.close()
         self.changes.close()
         self.streets.close()
@@ -267,6 +271,12 @@ class Handler(BaseHTTPRequestHandler):
             with catalog.connection(self.server.database) as db:
                 if path == "/api/district":
                     return self.json(districts.project(db, int(params["id"])))
+                if path == "/api/quality":
+                    db.execute("BEGIN")
+                    key = params.get("project")
+                    if key:
+                        districts.resolve(db, key)
+                    return self.json(facets.counts(db, int(key.split(":")[1]) if key else None))
                 if path == "/api/summary":
                     return self.json(catalog.summary(db, params.get("demo") == "1"))
                 params.pop("_selected", None)
@@ -382,7 +392,44 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.coverage_lock:
                 jobs.pop(token, None)
 
+    def manage_region(self, path, body):
+        ticket = body.get("ticket")
+        if not isinstance(ticket,str) or not 1 <= len(ticket) <= 64:
+            raise ValueError("شناسهٔ درخواست نامعتبر است.")
+        jobs = self.server.region_jobs
+        with self.server.project_lock:
+            if path.endswith("/cancel"):
+                if ticket in jobs:
+                    jobs[ticket].set()
+                return {"cancelled": ticket in jobs}
+            if jobs:
+                raise ValueError("ذخیرهٔ محدودهٔ دیگری در حال انجام است.")
+            stop = jobs[ticket] = threading.Event()
+        try:
+            region = self.region(body) if body.get("action") in ("create","reshape") else None
+            with catalog.connection(self.server.database) as db:
+                db.set_progress_handler(lambda: int(stop.is_set()), 500)
+                result = districts.edit(db, body, region, stop)
+                if stop.is_set():
+                    raise ValueError("ذخیرهٔ محدوده متوقف شد.")
+            self.server.scanner.notify()
+            return result
+        except sqlite3.OperationalError:
+            if stop.is_set():
+                raise ValueError("ذخیرهٔ محدوده متوقف شد.") from None
+            raise
+        finally:
+            with self.server.project_lock:
+                jobs.pop(ticket, None)
+
     def modify(self, path, body):
+        if path in ("/api/regions","/api/regions/cancel"):
+            return self.manage_region(path,body)
+        if path == "/api/quality":
+            with catalog.connection(self.server.database) as db:
+                result = quality.configure(db,body.get("threshold"))
+            self.server.scanner.notify()
+            return result
         if path in {"/api/changes/start", "/api/changes/status", "/api/changes/cancel"}:
             token = body.get("ticket")
             if not isinstance(token,str) or not 1<=len(token)<=64:
@@ -432,6 +479,10 @@ class Handler(BaseHTTPRequestHandler):
         scanner = self.server.scanner
         if path == "/api/choose":
             return {"path": choose_directory()}
+        if path == "/api/sources":
+            if "paths" in body:
+                return scanner.connect_many(body["paths"])
+            return scanner.enable(body.get("id"),body.get("enabled"))
         if path == "/api/scan":
             scanner.start(body["path"].strip().strip('"'))
             return scanner.snapshot()
