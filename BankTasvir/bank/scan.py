@@ -13,8 +13,8 @@ import rasterio
 from . import districts
 from .catalog import connection, save_images
 from .geo import OPTIONS, image_metadata
+from .safety import TIFF_EXTENSIONS as EXTENSIONS, directory as check_directory, local_path
 
-EXTENSIONS = {".tif", ".tiff", ".btf", ".tf8", ".geotiff"}
 BATCH = 128
 INTERVAL = 2.0
 
@@ -33,6 +33,8 @@ def inventory(root, stop, detail=False):
     while pending and not stop.is_set():
         directory = pending.pop()
         try:
+            # Recheck queued subfolders before descent in case a link replaced one.
+            check_directory(directory, allow_share=True)
             with os.scandir(directory) as entries:
                 for entry in entries:
                     if stop.is_set():
@@ -51,7 +53,7 @@ def inventory(root, stop, detail=False):
                                 files[entry.path] = signature(info)
                     except OSError as exc:
                         warning = str(exc)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             if directory == root:
                 raise
             warning = str(exc)
@@ -228,16 +230,15 @@ class Scanner:
                 thread.join(max(0, deadline - time.monotonic()))
 
     def start(self, path):
-        if not path or not Path(path).is_absolute():
-            raise ValueError("مسیر کامل یک پوشه را وارد کنید.")
-        root = Path(path)
+        root = local_path(path, allow_share=True)
         # Rechecking a saved share must not block Qt while the host is offline.
         with connection(self.database) as db:
             registered = db.execute("SELECT 1 FROM roots WHERE path=?", (str(root),)).fetchone()
         if not registered:
-            root = root.resolve()
-            if not root.is_dir():
-                raise ValueError("پوشه در دسترس نیست. مسیر و اتصال درایو را بررسی کنید.")
+            try:
+                root = check_directory(root, allow_share=True).resolve()
+            except OSError:
+                raise ValueError("پوشه در دسترس نیست. مسیر و اتصال درایو را بررسی کنید.") from None
         with self.lock:
             if self.state["phase"] == "running" or self.closed.is_set():
                 raise ValueError("بررسی پوشه دیگری در حال انجام است.")
@@ -292,13 +293,13 @@ class Scanner:
     def scan(self, db, root, root_id, stop, pending, retry):
         manual = pending is None
         stamp = time.time_ns() // 100 * 100  # NTFS cache timestamps use 100 ns units.
-        before = root.stat()
+        before = check_directory(root, allow_share=True).stat()
         files, warning = inventory(root, stop, detail=manual or retry)
         diff = differences(db, root_id, files, stop, retry, warning)
         if stop.is_set():
             return set(), ""
         changes, missing, skipped, errors, warning = diff
-        if not os.path.samestat(before, root.stat()):
+        if not os.path.samestat(before, check_directory(root, allow_share=True).stat()):
             raise OSError("پوشه هنگام بررسی تغییر کرد.")
 
         dirty = False
@@ -347,7 +348,7 @@ class Scanner:
         removed = missing if manual else missing.intersection(pending)
         if stop.is_set():
             return set(), ""
-        if not os.path.samestat(before, root.stat()):
+        if not os.path.samestat(before, check_directory(root, allow_share=True).stat()):
             raise OSError("پوشه هنگام بررسی تغییر کرد.")
         if not warning and (manual or removed or dirty):
             with db:

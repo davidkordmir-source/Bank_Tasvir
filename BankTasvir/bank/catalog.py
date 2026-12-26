@@ -5,8 +5,10 @@ import math
 import sqlite3
 from contextlib import contextmanager
 from datetime import date, timedelta
+from pathlib import Path
 
 from . import analysis, districts
+from .safety import local_output
 
 PAGE_SIZE = 24
 FIELDS = ("name", "path", "size", "mtime", "date", "width", "height", "bands", "dtype", "crs",
@@ -92,9 +94,15 @@ def seed_examples(db, atlas):
 
 @contextmanager
 def connection(path):
+    if path != ":memory:":
+        path = local_output(Path(path).absolute())
+        for suffix in ("-journal", "-wal", "-shm"):
+            local_output(Path(str(path) + suffix))
     db = sqlite3.connect(path, timeout=15)
     db.row_factory = sqlite3.Row
     try:
+        db.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
+        db.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
         db.execute("PRAGMA foreign_keys=ON")
         with db:
             yield db

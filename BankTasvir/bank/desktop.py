@@ -23,6 +23,7 @@ from .native_tools import Difference, History
 from .native_ui import Worker, warn
 from .native_view import Photo
 from .native_workspace import Workspace, style
+from .safety import regular_file
 from .scan import Scanner
 
 
@@ -57,7 +58,7 @@ class Window(Workspace, QMainWindow):
         self.reload()
         self.scanner.watch()
         self.live_poll.start()
-        QTimer.singleShot(0, self.map.world_view)
+        QTimer.singleShot(0, self.map.fit_basemap)
 
     def properties(self):
         item = self.row()
@@ -83,6 +84,8 @@ class Window(Workspace, QMainWindow):
             "راهنما",
             "Ctrl+T ظاهر  •  Ctrl+I تصویر روی نقشه  •  F11 تمام‌صفحه  •  Esc بستن پنل یا توقف\n"
             "Ctrl+B پنل  •  Ctrl+G گالری  •  Ctrl+F جست‌وجو  •  Alt+1/2/3 آرشیو، لایه‌ها، تحلیل\n"
+            "Ctrl+M نقشهٔ پایه  •  Ctrl+0 جهان  •  Ctrl+9 نمای کامل نقشهٔ پایه  •  کلیدهای + و − برای زوم\n"
+            "با چرخ ماوس زیر نشانگر زوم کنید. برای حرکت از کشیدن نقشه یا کلیدهای جهت روی نقشه استفاده کنید.\n"
             "Ctrl+O باز کردن  •  Ctrl+Shift+O افزودن پوشه  •  Ctrl+D علاقه  •  Alt+Enter مشخصات\n"
             "پوشهٔ محلی یا اشتراکی را یک بار اضافه کنید. تغییر فایل‌ها در آن و زیرپوشه‌ها خودکار در آرشیو دیده می‌شود.\n"
             "Ctrl+Space انتخاب مقایسه  •  Ctrl+Enter مقایسه  •  Ctrl+1 نمای اصلی  •  Esc توقف\n"
@@ -109,6 +112,7 @@ class Window(Workspace, QMainWindow):
         try:
             self.scanner.start(path)
             self.poll.start()
+            self.sync_status()
             self.feedback("در حال بررسی…", True)
         except Exception as error:
             warn(self, error)
@@ -142,6 +146,7 @@ class Window(Workspace, QMainWindow):
         recovered = set(self.unavailable) - set(offline)
         if offline != self.unavailable:
             self.unavailable = offline
+            self.sync_status()
             message = (
                 f"{fa(len(offline))} پوشه در دسترس نیست. تلاش برای اتصال ادامه دارد."
                 if offline
@@ -187,7 +192,7 @@ class Window(Workspace, QMainWindow):
             self.count.setText("در حال جست‌وجو…")
         params = dict(self.params(), page=page)
         self.map.params = params.copy()
-        self.map.refresh(raster=not live)
+        self.map.refresh(raster=False, catalog_only=True)
         region = self.region
 
         def work(stop, send):
@@ -373,14 +378,14 @@ class Window(Workspace, QMainWindow):
         )
         if path:
             self.map.planet.select(path)
-            self.map.refresh()
+            self.toggle_vectors(True)
 
     def geojson(self):
         path, _ = QFileDialog.getOpenFileName(
             self, "محدودهٔ پروژه", "", "GeoJSON (*.geojson *.json)"
         )
         if path:
-            with open(path, "rb") as stream:
+            with regular_file(path, allow_share=True).open("rb") as stream:
                 data = stream.read(2**20 + 1)
             if len(data) > 2**20:
                 raise ValueError("حد GeoJSON یک مگابایت است.")
@@ -397,7 +402,7 @@ class Window(Workspace, QMainWindow):
         files = []
         left = shapes.MAX_UPLOAD
         for path in paths:
-            with open(path, "rb") as stream:
+            with regular_file(path, allow_share=True).open("rb") as stream:
                 raw = stream.read(left + 1)
             left -= len(raw)
             if left < 0 or len(paths) > 5:
@@ -492,7 +497,7 @@ class Window(Workspace, QMainWindow):
         layers = self.layers.copy()
         for geom, color in (
             (self.layer if self.visible.isChecked() else None, "#863acc"),
-            (self.focus if self.map.source_row is None else None, "#067985"),
+            (self.focus if self.map.source_row is None else None, "#15CEBD"),
             (self.region, "#ca6205"),
         ):
             if geom is not None:
@@ -671,6 +676,7 @@ class Window(Workspace, QMainWindow):
         self.scanner.close()
         self.job.close()
         self.search_job.close()
+        self.base_job.close()
         self.map.close_map()
         super().closeEvent(event)
 

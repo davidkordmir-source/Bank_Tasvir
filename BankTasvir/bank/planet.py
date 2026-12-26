@@ -8,8 +8,11 @@ from array import array
 from bisect import bisect_right
 from collections import OrderedDict
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from pmtiles.tile import Compression, TileType, deserialize_header, zxy_to_tileid
+
+from .safety import regular_file
 
 INVALID = "فایل ناقص یا ناسازگار است. فایل برداری Protomaps نسخهٔ ۴ با قالب PMTiles v3 را انتخاب کنید."
 MISSING = "فایل نقشه در دسترس نیست یا تغییر کرده است. مسیر و اتصال درایو را بررسی کنید."
@@ -73,14 +76,16 @@ def directory(data):
 
 
 def validate_path(value):
-    if (not isinstance(value,str) or not Path(value).is_absolute() or value.startswith(("//","\\\\"))
-            or Path(value).suffix.lower() != ".pmtiles" or "\0" in value):
+    if not isinstance(value, str):
         raise ValueError("مسیر کامل یک فایل محلی .pmtiles را وارد کنید.")
-    return Path(value)
+    try:
+        return regular_file(value, suffixes={".pmtiles"})
+    except OSError:
+        raise ValueError(MISSING) from None
 
 
 def read_at(file, offset, length):
-    if not 0 < length <= MAX_BLOCK:
+    if offset < 0 or not 0 < length <= MAX_BLOCK:
         raise ValueError(INVALID)
     file.seek(offset)
     data = file.read(length)
@@ -95,8 +100,6 @@ class Archive:
         self.leaves = OrderedDict()
         self.lock = threading.Lock()
         try:
-            if not self.path.is_file():
-                raise OSError()
             with self.path.open("rb") as file:
                 info = os.fstat(file.fileno())
                 self.identity = (info.st_size,info.st_mtime_ns,info.st_ino)
@@ -108,16 +111,24 @@ class Archive:
                 if (h["tile_type"] != TileType.MVT or h["internal_compression"] != Compression.GZIP
                         or h["tile_compression"] != Compression.GZIP or not 0 <= h["min_zoom"] <= h["max_zoom"] <= 20):
                     raise ValueError(INVALID)
+                sections = []
                 for key in ("root","metadata","leaf_directory","tile_data"):
                     offset,length = h[key+"_offset"],h[key+"_length"]
-                    if length and (offset<127 or offset+length > self.size):
+                    if not length and key == "leaf_directory":
+                        continue
+                    if not length or offset < 127 or offset+length > self.size:
                         raise ValueError(INVALID)
+                    if any(offset < end and start < offset+length for start,end in sections):
+                        raise ValueError(INVALID)
+                    sections.append((offset,offset+length))
                 self.root = directory(read_at(file,h["root_offset"],h["root_length"]))
                 meta = json.loads(inflate(read_at(file,h["metadata_offset"],h["metadata_length"]),1024**2))
+                if not isinstance(meta["vector_layers"], list) or len(meta["vector_layers"]) > 256:
+                    raise ValueError(INVALID)
                 layers = {layer["id"] for layer in meta["vector_layers"]}
                 self.version = meta["version"]
                 if (meta["name"] != "Protomaps Basemap" or not isinstance(self.version,str)
-                        or not self.version.startswith("4.") or not {"roads","water","places"} <= layers):
+                        or len(self.version) > 80 or not self.version.startswith("4.") or not {"roads","water","places"} <= layers):
                     raise ValueError(INVALID)
                 self.full = (h["min_zoom"]==0 and h["max_zoom"]>=15 and h["min_lon_e7"] <= -1799999999
                              and h["max_lon_e7"] >= 1799999999 and h["min_lat_e7"] <= -850000000
@@ -164,7 +175,7 @@ class Archive:
         if not self.header["min_zoom"] <= z <= self.header["max_zoom"]:
             return None
         try:
-            with self.path.open("rb") as file:
+            with regular_file(self.path).open("rb") as file:
                 info = os.fstat(file.fileno())
                 if (info.st_size,info.st_mtime_ns,info.st_ino) != self.identity:
                     raise ValueError(MISSING)
@@ -175,18 +186,23 @@ class Archive:
 
 class Planet:
     def __init__(self, directory):
-        self.config = directory/"planet.json"
+        self.config = (directory/"planet.json").absolute()
         self.archive = None
         self.error = ""
         self.lock = threading.Lock()
         self.workers = threading.BoundedSemaphore(4)
-        if self.config.is_file():
-            try:
-                value = json.loads(self.config.read_bytes())
-                if value:
-                    self.archive = Archive(value)
-            except (OSError, ValueError, RecursionError):
-                self.error = MISSING
+        try:
+            with regular_file(self.config).open("rb") as stream:
+                raw = stream.read(256 * 1024 + 1)
+            if len(raw) > 256 * 1024:
+                raise ValueError(MISSING)
+            value = json.loads(raw)
+            if value:
+                self.archive = Archive(value)
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, RecursionError):
+            self.error = MISSING
 
     def info(self):
         archive = self.archive
@@ -195,9 +211,12 @@ class Planet:
     def select(self, value):
         with self.lock:
             selected = Archive(value) if value != "" else None
-            temp = self.config.with_suffix(".tmp")
-            temp.write_text(json.dumps(value), encoding="utf-8")
-            temp.replace(self.config)
+            with NamedTemporaryFile(dir=self.config.parent, delete=False) as temp:
+                temp.write(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+            try:
+                os.replace(temp.name, self.config)
+            finally:
+                Path(temp.name).unlink(missing_ok=True)
             self.archive = selected
             self.error = ""
             return self.info()
@@ -210,7 +229,7 @@ class Planet:
             return archive.tile(z,x,y)
 
 
-def choose():
+def choose(file_filter=None):
     """Native picker keeps even a 130 GiB archive entirely out of browser uploads."""
     if os.name != "nt":
         raise ValueError("مسیر کامل فایل را وارد کنید.")
@@ -232,7 +251,7 @@ def choose():
     args.size = ct.sizeof(args)
     args.file = ct.cast(buf,wt.LPWSTR)
     args.maxFile = len(buf)
-    args.filter = "Protomaps (*.pmtiles)\0*.pmtiles\0\0"
-    args.title = "انتخاب فایل نقشهٔ جهان"
+    args.filter = file_filter or "Protomaps (*.pmtiles)\0*.pmtiles\0\0"
+    args.title = "انتخاب نقشهٔ آفلاین" if file_filter else "انتخاب فایل نقشهٔ جهان"
     args.flags = 0x80000 | 0x1000 | 0x800 | 0x8
     return buf.value if ct.windll.comdlg32.GetOpenFileNameW(ct.byref(args)) else ""

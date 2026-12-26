@@ -37,12 +37,14 @@ class History(QDialog):
         self.items = QListWidget()
         self.items.currentRowChanged.connect(self.choose)
         self.status = QLabel()
+        self.status.setTextFormat(Qt.PlainText)
         self.status.setWordWrap(True)
         layout.addWidget(self.items)
         self.time = QSlider(Qt.Horizontal)
         self.time.valueChanged.connect(self.items.setCurrentRow)
         layout.addWidget(self.time)
         self.photo = QLabel()
+        self.photo.setTextFormat(Qt.PlainText)
         self.photo.setAlignment(Qt.AlignCenter)
         self.photo.setMinimumHeight(201)
         layout.addWidget(self.photo)
@@ -236,6 +238,7 @@ class Difference(QDialog):
             button("توقف", self.cancel),
         )
         self.status = QLabel()
+        self.status.setTextFormat(Qt.PlainText)
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         legend = QLabel(

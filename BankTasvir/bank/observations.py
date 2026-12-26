@@ -3,10 +3,8 @@ import base64
 import io
 import math
 import time
-from pathlib import Path
 
 import numpy as np
-import rasterio
 import shapely as shp
 from PIL import Image
 from rasterio.enums import ColorInterp
@@ -14,7 +12,8 @@ from rasterio.errors import RasterioError
 
 from . import analysis, catalog, coverage as cv
 from .compare import common_view, dimensions
-from .geo import FILE_CHANGED, OPTIONS, display_bands
+from .safety import open_tiff, regular_file
+from .geo import FILE_CHANGED, display_bands
 
 PAGE = 24
 LIMIT = 32
@@ -94,7 +93,6 @@ def read(row, lon, lat, budget, rgb=False, require_mask=False):
     cv.check_cancelled(budget)
     if row["sample"] is not None or row["manual"] or row["error"] or not row["crs"]:
         raise ValueError(NO_POSITION)
-    path = Path(row["path"])
 
     def verify():
         stat = path.stat()
@@ -104,9 +102,9 @@ def read(row, lon, lat, budget, rgb=False, require_mask=False):
     good = np.zeros(len(lon), dtype=bool)
     colors = np.zeros((len(lon),3), dtype="float64") if rgb else None
     try:
+        path = regular_file(row["path"], allow_share=True)
         verify()
-        options = {**OPTIONS, "GDAL_DISABLE_READDIR_ON_OPEN":"TRUE"}
-        with rasterio.Env(**options), rasterio.open(path,driver="GTiff",GEOREF_SOURCES="INTERNAL") as ds:
+        with open_tiff(path, sidecars=True) as ds:
             if not ds.crs or ds.transform.is_identity or not ds.transform.determinant:
                 raise ValueError(NO_POSITION)
             bands = display_bands(ds)

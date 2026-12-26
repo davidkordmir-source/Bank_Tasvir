@@ -10,7 +10,6 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
-import rasterio
 import shapely
 from PIL import Image
 from rasterio.enums import ColorInterp, Resampling
@@ -18,11 +17,10 @@ from rasterio.errors import NotGeoreferencedWarning, RasterioError
 from rasterio.warp import transform
 
 from .analysis import outline
+from .safety import OPTIONS, open_tiff, regular_file, directory as check_directory, local_output
 
 DATA = Path(__file__).parent / "data"
 FILE_CHANGED = "فایل تغییر کرده است. پس از همگام‌سازی خودکار دوباره تلاش کنید."
-OPTIONS = dict(PROJ_NETWORK="OFF", GDAL_PAM_ENABLED="NO", GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
-               GDAL_CACHEMAX=128 * 1024**2, GDAL_NUM_THREADS="1")
 warnings.filterwarnings("ignore", category=NotGeoreferencedWarning)
 
 
@@ -67,6 +65,8 @@ def footprint(dataset):
     lons, lats = transform(dataset.crs, "EPSG:4326", xs, ys)
     if not all(math.isfinite(v) for v in lons + lats) or min(lats) < -90.00001 or max(lats) > 90.00001:
         raise ValueError("خروجی تبدیل مختصات خارج از محدوده است.")
+    if any(abs(v) > 3600 for v in lons):
+        raise ValueError("طول جغرافیایی تصویر معتبر نیست.")
     edges = np.unwrap(lons[2:], period=360)
     left, right = float(edges.min()), float(edges.max())
     west = (left + 180) % 360 - 180
@@ -104,7 +104,7 @@ def acquisition_date(ds):
 def image_metadata(path, atlas):
     meta = {"acquired": ""}
     try:
-        with rasterio.open(path, driver="GTiff") as ds:
+        with open_tiff(path) as ds:
             meta.update(acquired=acquisition_date(ds), width=ds.width, height=ds.height, bands=ds.count,
                         dtype=ds.dtypes[0], crs=ds.crs.to_string() if ds.crs else "")
             if stamp := ds.tags().get("TIFFTAG_DATETIME"):
@@ -134,6 +134,8 @@ def display_bands(ds):
 
 def read_pixels(ds, width, height, window=None):
     """Only materialize the selected bands at preview resolution."""
+    if not (1 <= width <= 4096 and 1 <= height <= 4096 and width*height <= 4*1024**2):
+        raise ValueError("اندازهٔ پیش‌نمایش بیش از حد مجاز است.")
     indexes = display_bands(ds)
     pixels = ds.read(indexes, window=window, out_shape=(len(indexes), height, width),
                      masked=True, resampling=Resampling.nearest)
@@ -165,7 +167,7 @@ def read_pixels(ds, width, height, window=None):
 
 def render(path, size):
     """Request a decimated GDAL read, using internal overviews when available."""
-    with rasterio.Env(**OPTIONS), rasterio.open(path, driver="GTiff") as ds:
+    with open_tiff(path) as ds:
         ratio = min(1.0, size / max(ds.width, ds.height))
         width, height = max(1, round(ds.width * ratio)), max(1, round(ds.height * ratio))
         values, _ = read_pixels(ds, width, height)
@@ -176,8 +178,9 @@ def render(path, size):
 
 class Previews:
     def __init__(self, directory):
-        self.cache = directory / "previews"
+        self.cache = check_directory(directory.absolute()) / "previews"
         self.cache.mkdir(exist_ok=True)
+        check_directory(self.cache)
         self.workers = threading.BoundedSemaphore(2)
 
     def get(self, row, large):
@@ -185,10 +188,15 @@ class Previews:
         cache = self.cache / f"{row['id'] // 1000}" / f"{row['id']}.jpg"
         # Include same-size replacements with preserved file times in cache invalidation.
         version = row.get("seen") or row["mtime"]
-        if not large and cache.is_file() and cache.stat().st_mtime_ns == version:
-            return cache.read_bytes()
+        if not large:
+            try:
+                info = regular_file(cache).stat()
+                if info.st_mtime_ns == version and info.st_size <= 2 * 1024**2:
+                    return cache.read_bytes()
+            except FileNotFoundError:
+                pass
         with self.workers:
-            path = Path(row["path"])
+            path = regular_file(row["path"], allow_share=True)
             if path.stat().st_mtime_ns != row["mtime"]:
                 raise ValueError(FILE_CHANGED)
             data = render(path, 1600 if large else 480)
@@ -201,7 +209,9 @@ def save_preview(cache, data, mtime):
     import os
     from tempfile import NamedTemporaryFile
 
+    check_directory(cache.parent.parent)
     cache.parent.mkdir(exist_ok=True)
+    local_output(cache)
     with NamedTemporaryFile(dir=cache.parent, delete=False) as tmp:
         tmp.write(data)
     try:

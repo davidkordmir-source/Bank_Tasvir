@@ -2,7 +2,6 @@
 import base64
 import io
 import math
-from pathlib import Path
 
 import numpy as np
 import rasterio
@@ -15,7 +14,8 @@ from rasterio.windows import Window
 from shapely.affinity import translate
 
 from .analysis import footprint
-from .geo import FILE_CHANGED, OPTIONS, read_pixels
+from .safety import open_tiff, regular_file
+from .geo import FILE_CHANGED, read_pixels
 
 SOURCE_LIMIT = 1536
 DISPLAY_LIMIT = 1024
@@ -73,11 +73,11 @@ def source_window(ds, bounds):
 
 
 def preview(row, bounds, width, height):
-    path = Path(row["path"])
+    path = regular_file(row["path"], allow_share=True)
     stat = path.stat()
     if stat.st_mtime_ns != row["mtime"] or stat.st_size != row["size"]:
         raise ValueError(FILE_CHANGED)
-    with rasterio.Env(**OPTIONS), rasterio.open(path, driver="GTiff") as ds:
+    with open_tiff(path) as ds:
         if not ds.crs or ds.transform.is_identity or not ds.transform.determinant:
             raise ValueError("مرجع مکانی معتبر در فایل موجود نیست.")
         window = source_window(ds, bounds)
