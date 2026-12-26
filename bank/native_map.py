@@ -291,10 +291,10 @@ class Map(QWidget):
 
         self.raster.start(work, receive, fail)
 
-    def refresh(self):
+    def refresh(self, *, raster=True):
         self.scale = max(1, min(2e6, self.scale))
         self.center = max(-180, min(180, self.center[0])), max(-90, min(90, self.center[1]))
-        if self.source_row:
+        if raster and self.source_row:
             self.raster.cancel()
             self.raster_ready = False
             self.raster_status.emit("پیش‌نمایش موقت…", True)

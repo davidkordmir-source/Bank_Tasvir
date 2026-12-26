@@ -161,7 +161,7 @@ class Cards(QStyledItemDelegate):
 
 
 def key(row):
-    return row["id"], row["path"], row["mtime"], row["size"]
+    return row["id"], row["path"], row["mtime"], row["size"], row.get("seen")
 
 
 class Gallery(QListWidget):
@@ -214,6 +214,11 @@ class Gallery(QListWidget):
     def cancel(self):
         self.timer.stop()
         self.job.cancel()
+
+    def retry_failed(self):
+        for stamp, pic in list(self.cache.items()):
+            if isinstance(pic, str):
+                del self.cache[stamp]
 
     def schedule(self):
         self.cancel()

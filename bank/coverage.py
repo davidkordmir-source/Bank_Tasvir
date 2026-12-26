@@ -11,7 +11,7 @@ from rasterio.warp import transform
 from rasterio.windows import Window
 
 from . import analysis
-from .geo import OPTIONS, display_bands
+from .geo import FILE_CHANGED, OPTIONS, display_bands
 
 MAX_SAMPLES = 65536
 MAX_WINDOWS = 1024
@@ -167,7 +167,7 @@ def estimate(row, region, cancel=None):
     def verify():
         info = path.stat()
         if info.st_mtime_ns != row["mtime"] or info.st_size != row["size"]:
-            raise ValueError("فایل تغییر کرده است. پوشه را دوباره بررسی کنید.")
+            raise ValueError(FILE_CHANGED)
 
     check_cancelled(cancel)
     try:

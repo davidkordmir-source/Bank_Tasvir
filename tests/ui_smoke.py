@@ -72,6 +72,23 @@ def check_layers(page, folder):
     assert digest(folder) == before
 
 
+def check_live_folder(page, folder):
+    expect(page.locator(".scan-state")).to_have_count(0)
+    added, renamed = folder / "تازه.TIF", folder / "نام تازه.tif"
+    shutil.copyfile(folder / "قدیم.tif", added)
+    card = page.locator("article").filter(has_text=added.name)
+    expect(card).to_have_count(1, timeout=15000)
+    card.locator(".favorite").click()
+    expect(card.locator(".favorite")).to_have_attribute("aria-pressed", "true")
+    card.locator(".card").click()
+    added.rename(renamed)
+    expect(page.locator("dialog .file-path")).to_contain_text(renamed.name, timeout=15000)
+    expect(page.locator("dialog .favorite")).to_have_attribute("aria-pressed", "true")
+    renamed.rename(folder.parent / renamed.name)
+    expect(page.locator("dialog")).to_have_count(0, timeout=15000)
+    expect(page.locator("article")).to_have_count(3, timeout=15000)
+
+
 def check(url, folder):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
@@ -95,6 +112,7 @@ def check(url, folder):
         page.locator("#folder").fill(str(folder))
         page.get_by_text("شروع فهرست‌سازی").click()
         expect(page.locator("article")).to_have_count(3, timeout=10000)
+        check_live_folder(page, folder)
         expect(page.locator(".compare-toggle:disabled")).to_have_count(1)
         page.get_by_title("جست‌وجو در محدوده").click()
         box = page.locator(".map").bounding_box()

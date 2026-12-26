@@ -1,7 +1,7 @@
 import {version} from '../../package.json';
 import {ReactNode, useEffect, useRef, useState} from 'react';
 import {ArrowUpLeft, Check, Copy, Folder, FolderOpen, ImageOff, LocateFixed, MapPin, RefreshCw, Star, X} from 'lucide-react';
-import {api, faDate, Filters, normalizeNumbers, num, Photo, Scan, size, sprite, Summary} from './model';
+import {api, faDate, Filters, normalizeNumbers, num, Photo, photoVersion, Scan, size, sprite, Summary} from './model';
 
 export function Dialog({title, close, children, wide}: {title: string; close: () => void; children: ReactNode; wide?: boolean}) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -39,7 +39,7 @@ export function ImportDialog({scan, roots, close, start, cancel}: {
   }
   const running = scan.phase === 'running';
   return <Dialog title="پوشه‌های آرشیو" close={close}>
-    <p>تصاویر GeoTIFF و BigTIFF در پوشه و زیرپوشه‌ها روی همین دستگاه فهرست می‌شوند. فایل‌های اصلی در مسیر خود می‌مانند.</p>
+    <p>پوشهٔ محلی یا اشتراکی سرور را یک‌بار اضافه کنید. تغییرات تصاویر GeoTIFF و BigTIFF در آن و زیرپوشه‌هایش به‌طور خودکار در آرشیو دیده می‌شود. فایل‌های اصلی در مسیر خود می‌مانند.</p>
     {running ?
       <div className="progress">
         <span><RefreshCw size={17} className="spin"/> در حال بررسی {num(scan.scanned)} تصویر</span>
@@ -50,7 +50,7 @@ export function ImportDialog({scan, roots, close, start, cancel}: {
         <label htmlFor="folder">مسیر پوشه</label>
         <div className="input-row">
           <input id="folder" value={path} dir="ltr" onChange={e => setPath(e.target.value)}
-            placeholder={scan.windows ? 'D:\Satellite\GeoTIFF' : '/data/GeoTIFF'}/>
+            placeholder={scan.windows ? 'D:\\Satellite\\GeoTIFF' : '/data/GeoTIFF'}/>
           {scan.windows && <button className="secondary" type="button" disabled={busy} onClick={() => submit()}><FolderOpen size={17}/> انتخاب</button>}
         </div>
         {error && <p className="error">{error}</p>}
@@ -65,7 +65,8 @@ export function ImportDialog({scan, roots, close, start, cancel}: {
     {roots.length > 0 && <div className="source-list">
       <h3>پوشه‌های ثبت‌شده</h3>
       {roots.map(root => <div key={root.id}><Folder size={19}/><span><bdi dir="ltr">{root.path}</bdi>
-        <small>{num(root.count)} تصویر</small></span>
+        <small>{num(root.count)} تصویر • {scan.offline.includes(root.path)
+          ? 'دسترسی ناقص است. برنامه دوباره تلاش می‌کند.' : 'همگام‌سازی خودکار'}</small></span>
         <button title="بررسی مجدد پوشه" disabled={busy || running} className="secondary" onClick={() => submit(root.path)}>
           <RefreshCw size={14}/> بررسی مجدد
         </button>
@@ -99,11 +100,13 @@ export function FilterDialog({filters, demo, roots, apply, close}: {
   </Dialog>;
 }
 
-export function Preview({photo, large=false}: {photo: Photo; large?: boolean}) {
-  const [failed, setFailed] = useState(false);
+export function Preview({photo, offline, large=false}: {photo: Photo; offline: boolean; large?: boolean}) {
+  const [failed, setFailed] = useState<string>();
+  useEffect(() => {if (!offline) setFailed(undefined);}, [offline,photo.path]);
   if (photo.sample !== null) return <div className="example" style={sprite(photo.sample)}/>;
-  if (failed || !photo.width) return <span className="no-preview"><ImageOff/>{large && 'پیش‌نمایش در دسترس نیست'}</span>;
-  return <img alt={photo.name} loading={large ? 'eager' : 'lazy'} src={'/api/preview?id=' + photo.id + (large ? '&large=1' : '')} onError={() => setFailed(true)}/>;
+  const src = '/api/preview?id=' + photo.id + '&v=' + photoVersion(photo) + (large ? '&large=1' : '');
+  if (failed === src || !photo.width) return <span className="no-preview"><ImageOff/>{large && 'پیش‌نمایش در دسترس نیست'}</span>;
+  return <img alt={photo.name} loading={large ? 'eager' : 'lazy'} src={src} onError={() => setFailed(src)}/>;
 }
 
 export function Favorite({photo, toggle}: {photo: Photo; toggle: (p: Photo) => void}) {
@@ -113,7 +116,8 @@ export function Favorite({photo, toggle}: {photo: Photo; toggle: (p: Photo) => v
   </button>;
 }
 
-export function DetailDialog({photo, windows, toggle, saved, locate, close, pick, point}: {
+export function DetailDialog({photo, offline, windows, toggle, saved, locate, close, pick, point}: {
+  offline: boolean;
   photo: Photo; windows: boolean; toggle: (p: Photo) => void; saved: (p: Photo) => void; locate: () => void; close: () => void;
   pick: () => void; point?: [number, number];
 }) {
@@ -138,7 +142,7 @@ export function DetailDialog({photo, windows, toggle, saved, locate, close, pick
   }
   return <Dialog title={photo.name} wide close={close}>
     <div className="details">
-      <div className="large-preview"><Preview photo={photo} large/><Favorite photo={photo} toggle={toggle}/></div>
+      <div className="large-preview"><Preview offline={offline} photo={photo} large/><Favorite photo={photo} toggle={toggle}/></div>
       <div className="metadata">
         <h3><MapPin size={19}/>{[photo.country, photo.region].filter(Boolean).join('، ') || 'بدون موقعیت'}</h3>
         <dl>
@@ -186,12 +190,12 @@ export function Help({close}: {close: () => void}) {
   return <Dialog title="راهنمای بانک تصویر" close={close}>
     <p>نسخهٔ برنامه <bdi dir="ltr">v{version}</bdi></p>
     <h3>افزودن آرشیو</h3>
-    <p>از «افزودن پوشه» برای معرفی مسیر GeoTIFFها استفاده کنید. در بررسی مجدد فقط فایل‌های تازه یا تغییریافته خوانده می‌شوند. آرشیو نمونه مستقل است.</p>
+    <p>از «افزودن پوشه» برای معرفی مسیر محلی یا اشتراکی استفاده کنید. هنگام شروع برنامه و در حین کار، افزودن، حذف و تغییر نام فایل‌ها خودکار در آرشیو منعکس می‌شود. اگر اتصال قطع شود، فهرست قبلی حفظ و اتصال دوباره بررسی می‌شود. آرشیو نمونه مستقل است.</p>
     <h3>جست‌وجوی جغرافیایی</h3>
-    <p>کشور و منطقه با نقطهٔ مرکزی و مرزهای تقریبی Natural Earth تعیین می‌شوند. با ابزار کادر روی نقشه یا ورود چندضلعی GeoJSON با مختصات WGS84، تصاویر را به ترتیب پوشش، وضوح و تازگی ببینید. «نقشهٔ کمبود آرشیو» از مرز هندسی تصاویر استفاده می‌کند. برای فهرست قدیمی یک‌بار «بررسی مجدد» را بزنید.</p>
+    <p>کشور و منطقه با نقطهٔ مرکزی و مرزهای تقریبی Natural Earth تعیین می‌شوند. با ابزار کادر روی نقشه یا ورود چندضلعی GeoJSON با مختصات WGS84، تصاویر را به ترتیب پوشش، وضوح و تازگی ببینید. «نقشهٔ کمبود آرشیو» از مرز هندسی تصاویر استفاده می‌کند.</p>
     <p>پس از انتخاب محدوده، روی کارت تصویر «سنجش پوشش واقعی» را بزنید. سهم پیکسل‌های معتبر از کل محدوده با نمونه‌گیری از فایل برآورد می‌شود. بخش‌های بیرون تصویر سهم معتبر ندارند. در «روش و محدودیت سنجش» معیارهای اعتبار را ببینید. این سنجش قابل لغو است و ترتیب نتایج را تغییر نمی‌دهد.</p>
     <h3>ماشین زمان محله</h3>
-    <p>در «آرشیو من» ماشین زمان را بزنید و نقطه‌ای روی نقشه انتخاب کنید. نوار زمان فقط نمونه‌های معتبر دارای تاریخ تصویربرداری صریح را نشان می‌دهد. برای تکمیل تاریخ‌های کاتالوگ قبلی یک بار «بررسی مجدد» بزنید.</p>
+    <p>در «آرشیو من» ماشین زمان را بزنید و نقطه‌ای روی نقشه انتخاب کنید. نوار زمان فقط نمونه‌های معتبر دارای تاریخ تصویربرداری صریح را نشان می‌دهد.</p>
     <h3>نقشهٔ تغییرات</h3>
     <p>دو تصویر را برای مقایسه انتخاب کنید. در «نقشهٔ تغییرات» وضوح را انتخاب کنید. تمام کادر در چند مرحله نمونه‌برداری می‌شود. می‌توانید پردازش را لغو و با همان کادر دوباره اجرا کنید. حساسیت را تنظیم کنید و تفاوت‌ها را با «قبل و بعد» بازبینی کنید. رنگ قرمز نشان‌دهندهٔ اختلاف بصری است. نبود نمونهٔ معتبر مشترک خاکستری است.</p>
     <h3>پوشش بیشتر با عکس کمتر</h3>
@@ -200,7 +204,7 @@ export function Help({close}: {close: () => void}) {
     <p>برای خیابان‌ها و ساختمان‌های سراسر جهان «جزئیات جهان» را بزنید. فایل اختیاری <bdi>Protomaps Basemap v4</bdi> را از فهرست رسمی بگیرید یا مسیر فایل <bdi>.pmtiles</bdi> موجود را وارد کنید. «فعال‌سازی نقشه» را بزنید و روی شهر زوم کنید. فایل باید روی دستگاه بماند. جزئیات به پوشش داده بستگی دارد. این نقشه عکس ماهواره‌ای شهری نیست.</p>
     <p>در حالت سبک، نقشهٔ بغداد همراه برنامه است. برای نواحی فاقد بسته، شبکهٔ مختصات نمایش داده می‌شود.</p>
     <p>برای افزودن منطقه، فایل <bdi dir="ltr">.btmap</bdi> را بدون استخراج کنار <bdi dir="ltr">Start-BankTasvir.cmd</bdi> بگذارید و برنامه را ببندید و دوباره اجرا کنید. بستهٔ عراق از صفحهٔ انتشار <bdi>v0.6.0</bdi> قابل دریافت است.</p>
-    <p>برای دسته‌بندی دائمی، پس از ورود لایهٔ چندضلعی «ساخت دسته از شیپ‌فایل» را بزنید. فیلد نام یا نام دستی و مسیر والد را انتخاب کنید. دسته‌ها در ستون کناری آرشیو من باقی می‌مانند. تصاویر دارای اشتراک مساحتی در همهٔ دسته‌های مرتبط دیده می‌شوند. این عضویت هندسی است و با افزودن یا بررسی مجدد پوشه به‌روز می‌شود.</p>
+    <p>برای دسته‌بندی دائمی، پس از ورود لایهٔ چندضلعی «ساخت دسته از شیپ‌فایل» را بزنید. فیلد نام یا نام دستی و مسیر والد را انتخاب کنید. دسته‌ها در ستون کناری آرشیو من باقی می‌مانند. تصاویر دارای اشتراک مساحتی در همهٔ دسته‌های مرتبط دیده می‌شوند. این عضویت هندسی است و با تغییر تصاویر پوشه به‌روز می‌شود.</p>
     <p>از «افزودن شیپ‌فایل» یک ZIP یا فایل‌های هم‌نام <bdi dir="ltr">.shp .shx .dbf .prj</bdi> را انتخاب کنید. لایه‌ها تا زمان باز بودن صفحه روی نقشه می‌مانند. برای جست‌وجوی محدودهٔ چندضلعی، «محدودهٔ تحلیل» را بزنید.</p>
     <h3>قبل و بعد</h3>
     <p>در آرشیو من، دو تصویر زمین‌مرجع دارای هم‌پوشانی را از روی کارت‌ها انتخاب کنید. برای مقایسه، جداکننده را بکشید یا با Tab انتخاب کنید و کلید جهت را بزنید.</p>

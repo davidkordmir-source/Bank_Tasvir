@@ -20,6 +20,7 @@ from rasterio.warp import transform
 from .analysis import outline
 
 DATA = Path(__file__).parent / "data"
+FILE_CHANGED = "فایل تغییر کرده است. پس از همگام‌سازی خودکار دوباره تلاش کنید."
 OPTIONS = dict(PROJ_NETWORK="OFF", GDAL_PAM_ENABLED="NO", GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
                GDAL_CACHEMAX=128 * 1024**2, GDAL_NUM_THREADS="1")
 warnings.filterwarnings("ignore", category=NotGeoreferencedWarning)
@@ -182,15 +183,17 @@ class Previews:
     def get(self, row, large):
         # One cache slot per real row. Paths are not used as cache filenames.
         cache = self.cache / f"{row['id'] // 1000}" / f"{row['id']}.jpg"
-        if not large and cache.is_file() and cache.stat().st_mtime_ns == row["mtime"]:
+        # Include same-size replacements with preserved file times in cache invalidation.
+        version = row.get("seen") or row["mtime"]
+        if not large and cache.is_file() and cache.stat().st_mtime_ns == version:
             return cache.read_bytes()
         with self.workers:
             path = Path(row["path"])
             if path.stat().st_mtime_ns != row["mtime"]:
-                raise ValueError("فایل تغییر کرده است. پوشه را دوباره بررسی کنید.")
+                raise ValueError(FILE_CHANGED)
             data = render(path, 1600 if large else 480)
             if not large:
-                save_preview(cache, data, row["mtime"])
+                save_preview(cache, data, version)
             return data
 
 

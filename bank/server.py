@@ -83,7 +83,7 @@ def choose_directory():
 
 
 def get_image(db, image_id):
-    row = db.execute("SELECT * FROM images WHERE id=?", (image_id,)).fetchone()
+    row = db.execute("SELECT * FROM images WHERE id=? AND absent=0", (image_id,)).fetchone()
     if not row:
         raise ValueError("تصویر در فهرست یافت نشد.")
     return dict(row)
@@ -109,8 +109,10 @@ class LocalServer(ThreadingHTTPServer):
         self.tiles = ZipFile(DATA / "atlas.zip")
         self.scanner = Scanner(self.database, self.atlas)
         super().__init__(("127.0.0.1", port), Handler)
+        self.scanner.watch()
 
     def server_close(self):
+        self.scanner.close()
         self.changes.close()
         self.streets.close()
         self.tiles.close()

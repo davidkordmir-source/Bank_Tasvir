@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 
 from . import __version__, analysis, catalog, coverage, districts, observations, shapes
 from .geo import Atlas
-from .native_gallery import details, fa
+from .native_gallery import details, fa, key as image_key
 from .native_tools import Difference, History
 from .native_ui import Worker, warn
 from .native_view import Photo
@@ -38,6 +38,11 @@ class Window(Workspace, QMainWindow):
         self.scanner = Scanner(self.db, self.atlas)
         self.poll = QTimer(self, interval=350)
         self.poll.timeout.connect(self.scanning)
+        # Manual progress and cancellation are independent of silent folder checks.
+        self.revision = 0
+        self.unavailable = []
+        self.live_poll = QTimer(self, interval=500)
+        self.live_poll.timeout.connect(self.sync_folders)
         self.search_job = Worker(self)
         self.job = Worker(self)
         self.region = self.layer = self.polygon = self.focus = None
@@ -50,6 +55,8 @@ class Window(Workspace, QMainWindow):
         self.items = []
         self.build_workspace()
         self.reload()
+        self.scanner.watch()
+        self.live_poll.start()
         QTimer.singleShot(0, self.map.world_view)
 
     def properties(self):
@@ -77,6 +84,7 @@ class Window(Workspace, QMainWindow):
             "Ctrl+T ظاهر  •  Ctrl+I تصویر روی نقشه  •  F11 تمام‌صفحه  •  Esc بستن پنل یا توقف\n"
             "Ctrl+B پنل  •  Ctrl+G گالری  •  Ctrl+F جست‌وجو  •  Alt+1/2/3 آرشیو، لایه‌ها، تحلیل\n"
             "Ctrl+O باز کردن  •  Ctrl+Shift+O افزودن پوشه  •  Ctrl+D علاقه  •  Alt+Enter مشخصات\n"
+            "پوشهٔ محلی یا اشتراکی را یک بار اضافه کنید. تغییر فایل‌ها در آن و زیرپوشه‌ها خودکار در آرشیو دیده می‌شود.\n"
             "Ctrl+Space انتخاب مقایسه  •  Ctrl+Enter مقایسه  •  Ctrl+1 نمای اصلی  •  Esc توقف\n"
             "روی تصویر دوبار کلیک کنید و در نمایشگر «۱:۱ واقعی» را بزنید. کلیک روی تصویر مقدار خام پیکسل را نشان می‌دهد.\n"
             "نتیجهٔ جست‌وجوی محدوده به ترتیب پوشش هندسی، وضوح و تاریخ است. نقاط نقشه مرکز تصاویر آرشیو با فیلتر متن و دسته‌اند.\n"
@@ -110,6 +118,7 @@ class Window(Workspace, QMainWindow):
         running = state["phase"] == "running"
         if not running:
             self.poll.stop()
+            self.revision = state["revision"]
             self.reload()
         phase = {
             "running": "در حال بررسی",
@@ -122,9 +131,37 @@ class Window(Workspace, QMainWindow):
             running,
         )
 
-    def reload(self):
+    def sync_folders(self):
+        if self.search_delay.isActive():
+            return
+        # A burst of changes must not repeatedly cancel a long area query.
+        if self.search_job.future and not self.search_job.future.done():
+            return
+        state = self.scanner.snapshot()
+        offline = state["offline"]
+        recovered = set(self.unavailable) - set(offline)
+        if offline != self.unavailable:
+            self.unavailable = offline
+            message = (
+                f"{fa(len(offline))} پوشه در دسترس نیست. تلاش برای اتصال ادامه دارد."
+                if offline
+                else "اتصال به پوشه‌ها برقرار شد."
+            )
+            self.count.setToolTip("\n".join([message, *offline]))
+            if not self.analyzing and not self.poll.isActive():
+                self.feedback(message)
+        if recovered:
+            self.gallery.retry_failed()
+            if self.map.source_row and not self.map.raster_ready:
+                self.map.request.start()
+        if recovered or self.revision != state["revision"]:
+            self.revision = state["revision"]
+            self.reload(live=True)
+
+    def reload(self, live=False):
         with catalog.connection(self.db) as db:
             groups = districts.listing(db)
+            self.has_roots = bool(db.execute("SELECT 1 FROM roots WHERE id>0 LIMIT 1").fetchone())
         self.groups.clear()
         self.groups.addItem("همهٔ دسته‌ها", None)
         for item in groups:
@@ -133,7 +170,7 @@ class Window(Workspace, QMainWindow):
             self.groups.setCurrentIndex(
                 max(0, self.groups.findData(int(self.project.split(":")[1])))
             )
-        self.query()
+        self.query(self.page if live else 1, live=live)
 
     def params(self):
         return dict(
@@ -143,13 +180,14 @@ class Window(Workspace, QMainWindow):
             sort="best" if self.region is not None else "recent",
         )
 
-    def query(self, page=1):
+    def query(self, page=1, *, live=False):
         self.search_delay.stop()
         self.gallery.cancel()
-        self.count.setText("در حال جست‌وجو…")
+        if not live:
+            self.count.setText("در حال جست‌وجو…")
         params = dict(self.params(), page=page)
         self.map.params = params.copy()
-        self.map.refresh()
+        self.map.refresh(raster=not live)
         region = self.region
 
         def work(stop, send):
@@ -159,9 +197,16 @@ class Window(Workspace, QMainWindow):
                     catalog.select_area(db, params, region)
                 send(catalog.results(db, params))
 
-        self.search_job.start(work, self.display)
+        self.search_job.start(work, lambda result: self.display(result, live))
 
-    def display(self, result):
+    def display(self, result, live=False):
+        if live and self.map.selected:
+            self.keep_selected = self.map.selected[0]
+            if self.map.source_row and not any(
+                r["id"] == self.keep_selected for r in result["items"]
+            ):
+                # Never silently replace a displayed raster with a different image.
+                self.image_mode(False)
         self.page = result["page"]
         self.count.setText(
             fa(f"{result['count']:,} تصویر   •   صفحهٔ {self.page} از {result['pages']}")
@@ -182,7 +227,6 @@ class Window(Workspace, QMainWindow):
         self.table.setVisible(bool(self.items))
         self.empty_board.setVisible(not self.items)
         self.inspector.setVisible(bool(self.items))
-        self.pair = [identifier for identifier in self.pair if self.exists(identifier)]
         if self.items:
             index = next(
                 (
@@ -194,23 +238,31 @@ class Window(Workspace, QMainWindow):
             )
             self.table.setCurrentCell(index, 0)
         else:
-            self.start_folder.setVisible(
-                self.region is None and not self.search.text() and not self.filter.currentIndex()
-            )
-            self.empty.setText(
-                "برای شروع، پوشهٔ تصاویر را اضافه کنید.\nبرای مشاهدهٔ یک فایل، «باز کردن TIFF» را بزنید."
-                if self.region is None and not self.search.text() and not self.filter.currentIndex()
-                else "تصویری پیدا نشد.\nفیلترها یا محدوده را تغییر دهید."
-            )
+            filtered = self.region is not None or self.search.text() or self.filter.currentIndex()
+            self.start_folder.setVisible(not filtered)
+            if filtered:
+                self.empty.setText("تصویری پیدا نشد.\nفیلترها یا محدوده را تغییر دهید.")
+            elif self.has_roots:
+                self.empty.setText(
+                    "آرشیو خالی است.\nتصاویر TIFF در پوشه‌های ثبت‌شده خودکار نمایش داده می‌شوند."
+                )
+            else:
+                self.empty.setText(
+                    "برای شروع، پوشهٔ محلی یا اشتراکی تصاویر را انتخاب کنید.\nآرشیو خودکار به‌روز می‌شود."
+                )
             self.select()
         self.keep_selected = None
 
-    def exists(self, identifier):
-        try:
-            self.row(identifier)
-            return True
-        except ValueError:
-            return False
+    def pair_rows(self):
+        rows = []
+        for identifier in self.pair:
+            try:
+                rows.append(self.row(identifier))
+            except ValueError:
+                # A file can disappear between a user action and the next UI tick.
+                continue
+        self.pair = [row["id"] for row in rows]
+        return rows
 
     def row(self, identifier=None):
         if identifier is None:
@@ -220,7 +272,7 @@ class Window(Workspace, QMainWindow):
             identifier = self.items[i]["id"]
         with catalog.connection(self.db) as db:
             row = db.execute(
-                "SELECT * FROM images WHERE id=? AND root_id>0", (identifier,)
+                "SELECT * FROM images WHERE id=? AND root_id>0 AND absent=0", (identifier,)
             ).fetchone()
             if not row:
                 raise ValueError("تصویر دیگر در آرشیو وجود ندارد.")
@@ -230,8 +282,14 @@ class Window(Workspace, QMainWindow):
         self.focus = None
         i = self.table.currentRow()
         self.map.selected = None
+        item = None
         if 0 <= i < len(self.items):
-            item = self.row()
+            try:
+                item = self.row()
+            except ValueError:
+                # The file disappeared after the current page was queried.
+                pass
+        if item:
             self.focus = analysis.footprint(item)
             self.map.selected = item["id"], Path(item["name"]).stem
             self.gallery.setCurrentRow(i)
@@ -249,7 +307,9 @@ class Window(Workspace, QMainWindow):
             self.meta.setToolTip(item["error"] or info)
         if self.image_btn.isChecked():
             if self.map.selected and item["crs"] and not item["manual"] and not item["error"]:
-                self.map.display_source(item)
+                source = self.map.source_row
+                if not source or image_key(source) != image_key(item):
+                    self.map.display_source(item)
             else:
                 self.image_mode(False)
                 self.feedback("تصویر زمین‌مرجع در انتخاب فعلی موجود نیست.")
@@ -259,7 +319,9 @@ class Window(Workspace, QMainWindow):
     def star(self):
         item = self.row()
         with catalog.connection(self.db) as db:
-            db.execute("UPDATE images SET favorite=1-favorite WHERE id=?", (item["id"],))
+            db.execute(
+                "UPDATE images SET favorite=1-favorite WHERE id=? AND absent=0", (item["id"],)
+            )
         self.keep_selected = item["id"]
         self.query(self.page)
 
@@ -467,9 +529,10 @@ class Window(Workspace, QMainWindow):
         )
 
     def changes(self):
-        if len(self.pair) != 2:
+        rows = self.pair_rows()
+        if len(rows) != 2:
             raise ValueError("دو تصویر را به ترتیب به مقایسه اضافه کنید.")
-        dialog = Difference(self, [self.row(i) for i in self.pair], self.region)
+        dialog = Difference(self, rows, self.region)
         dialog.exec()
         dialog.deleteLater()
 
@@ -604,12 +667,11 @@ class Window(Workspace, QMainWindow):
         self.gallery.cancel()
         self.gallery.job.close()
         self.poll.stop()
-        self.scanner.stop.set()
+        self.live_poll.stop()
+        self.scanner.close()
         self.job.close()
         self.search_job.close()
         self.map.close_map()
-        if self.scanner.worker:
-            self.scanner.worker.join()
         super().closeEvent(event)
 
 

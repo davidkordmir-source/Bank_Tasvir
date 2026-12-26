@@ -328,7 +328,11 @@ class Workspace:
             layout,
             action("باز کردن TIFF", "FileImage", self.direct, "باز کردن تصویر اصلی • Ctrl+O"),
             action(
-                "افزودن پوشه", "FolderPlus", self.folder, "افزودن پوشه • Ctrl+Shift+O", "primary"
+                "افزودن پوشه",
+                "FolderPlus",
+                self.folder,
+                "افزودن و همگام‌سازی خودکار پوشه • Ctrl+Shift+O",
+                "primary",
             ),
         )
         self.search = QLineEdit()
@@ -669,7 +673,8 @@ class Workspace:
         self.history_btn.setEnabled(bool(self.point))
         self.groups.setToolTip(self.groups.currentText())
         self.clear_btn.setVisible(self.region is not None)
-        self.compare_tool.setEnabled(len(self.pair) == 2)
+        pair = self.pair_rows()
+        self.compare_tool.setEnabled(len(pair) == 2)
         self.scope_hint.setText(
             (
                 "دستهٔ فعال  ·  " + self.groups.currentText()
@@ -682,7 +687,7 @@ class Workspace:
         for i, btn in enumerate(self.area_buttons):
             btn.setEnabled(self.region is not None and (i != 0 or bool(self.items)))
         self.compare_btn.setText("قبل و بعد" + ("  " + fa(len(self.pair)) if self.pair else ""))
-        names = "   ←   ".join(Path(self.row(i)["name"]).stem for i in self.pair)
+        names = "   ←   ".join(Path(row["name"]).stem for row in pair)
         self.pair_names.setText(names or "دو تصویر را در آرشیو به مقایسه اضافه کنید.")
         self.compare_btn.setToolTip(names or "انتخاب دو تصویر برای مقایسه")
         self.table.viewport().update()

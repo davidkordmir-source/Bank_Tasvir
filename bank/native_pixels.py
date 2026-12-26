@@ -11,7 +11,7 @@ from rasterio.windows import Window
 from rasterio.warp import transform
 
 from .coverage import explicit_mask, mask_block_bytes
-from .geo import OPTIONS, display_bands
+from .geo import FILE_CHANGED, OPTIONS, display_bands
 
 TILE = 256
 
@@ -20,7 +20,7 @@ TILE = 256
 def source(path, stamp=None):
     path = Path(path)
     if stamp and path.stat().st_mtime_ns != stamp:
-        raise ValueError("فایل تغییر کرده است. پوشه را دوباره بررسی کنید.")
+        raise ValueError(FILE_CHANGED)
     options = {**OPTIONS, "GDAL_DISABLE_READDIR_ON_OPEN": "TRUE"}
     with rasterio.Env(**options), rasterio.open(path, driver="GTiff", GEOREF_SOURCES="INTERNAL") as ds:
         size = sum(h * w * np.dtype(t).itemsize for (h, w), t in zip(ds.block_shapes, ds.dtypes))

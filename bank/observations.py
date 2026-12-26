@@ -14,7 +14,7 @@ from rasterio.errors import RasterioError
 
 from . import analysis, catalog, coverage as cv
 from .compare import common_view, dimensions
-from .geo import OPTIONS, display_bands
+from .geo import FILE_CHANGED, OPTIONS, display_bands
 
 PAGE = 24
 LIMIT = 32
@@ -99,7 +99,7 @@ def read(row, lon, lat, budget, rgb=False, require_mask=False):
     def verify():
         stat = path.stat()
         if (stat.st_mtime_ns,stat.st_size) != (row["mtime"],row["size"]):
-            raise ValueError("فایل تغییر کرده است. پوشه را دوباره بررسی کنید.")
+            raise ValueError(FILE_CHANGED)
 
     good = np.zeros(len(lon), dtype=bool)
     colors = np.zeros((len(lon),3), dtype="float64") if rgb else None
@@ -190,7 +190,7 @@ def history(db,body,budget):
         ORDER BY nullif(acquired,'') IS NULL, acquired, id""",
                       [*args,PAGE+1,(page-1)*PAGE]).fetchall()
     missing = db.execute("""SELECT count(*) FROM images INDEXED BY no_position
-        WHERE root_id>0 AND (west IS NULL OR manual=1 OR crs IS NULL OR crs='')""").fetchone()[0]
+        WHERE root_id>0 AND absent=0 AND (west IS NULL OR manual=1 OR crs IS NULL OR crs='')""").fetchone()[0]
     items = []
     for row in rows[:PAGE]:
         cv.check_cancelled(budget)

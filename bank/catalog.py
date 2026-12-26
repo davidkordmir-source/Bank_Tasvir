@@ -11,7 +11,7 @@ from . import analysis, districts
 PAGE_SIZE = 24
 FIELDS = ("name", "path", "size", "mtime", "date", "width", "height", "bands", "dtype", "crs",
           "resolution", "lon", "lat", "west", "south", "east", "north", "country", "region",
-          "iso", "error", "manual", "root_id", "seen", "sample", "date_source", "outline", "acquired")
+          "iso", "error", "manual", "root_id", "seen", "sample", "date_source", "outline", "acquired", "file_key")
 SORTS = {"recent": "date DESC, id DESC", "oldest": "date, id",
          "size": "size DESC, id", "name": "name COLLATE NOCASE, id"}
 
@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS images (
     width INTEGER, height INTEGER, bands INTEGER, dtype TEXT, crs TEXT, resolution REAL,
     lon REAL, lat REAL, west REAL, south REAL, east REAL, north REAL,
     country TEXT, region TEXT, iso TEXT, error TEXT, manual INTEGER,
-    seen INTEGER, sample INTEGER, favorite INTEGER DEFAULT 0, date_source TEXT, outline TEXT, acquired TEXT
+    seen INTEGER, sample INTEGER, favorite INTEGER DEFAULT 0, date_source TEXT, outline TEXT, acquired TEXT,
+    file_key TEXT, absent INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS no_position ON images(id)
     WHERE root_id>0 AND (west IS NULL OR manual=1 OR crs IS NULL OR crs='');
@@ -57,7 +58,7 @@ END;
 SCHEMA += districts.SCHEMA
 UPSERT = f"""
     INSERT INTO images({','.join(FIELDS)}) VALUES({','.join('?' for _ in FIELDS)})
-    ON CONFLICT(path) DO UPDATE SET {','.join(f'{key}=excluded.{key}' for key in FIELDS)}
+    ON CONFLICT(path) DO UPDATE SET absent=0, {','.join(f'{key}=excluded.{key}' for key in FIELDS)}
 """
 
 
@@ -106,14 +107,16 @@ def initialize(path, atlas):
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
         columns = {r["name"] for r in db.execute("PRAGMA table_info(images)")}
-        for name in ("date_source", "outline", "acquired"):
+        for name in ("date_source", "outline", "acquired", "file_key"):
             if name not in columns:
                 db.execute(f"ALTER TABLE images ADD COLUMN {name} TEXT")
+        if "absent" not in columns:
+            db.execute("ALTER TABLE images ADD COLUMN absent INTEGER NOT NULL DEFAULT 0")
         seed_examples(db, atlas)
 
 
 def summary(db, demo):
-    where = "root_id=0" if demo else "root_id>0"
+    where = "root_id=0" if demo else "root_id>0 AND absent=0"
     counts = db.execute(f"""SELECT count(*) total, coalesce(sum(favorite),0) favorites,
                               count(*)-count(lon) missing, coalesce(sum(size),0) size
                               FROM images WHERE {where}""").fetchone()
@@ -122,7 +125,7 @@ def summary(db, demo):
                             FROM images WHERE {where} AND country IS NOT NULL
                             GROUP BY country, region, iso ORDER BY count DESC, region""")
     roots = db.execute("""SELECT roots.*,count(images.id) count FROM roots
-                          LEFT JOIN images ON roots.id=images.root_id
+                          LEFT JOIN images ON roots.id=images.root_id AND images.absent=0
                           WHERE roots.id>0 GROUP BY roots.id""")
     return dict(**counts, districts=[] if demo else districts.listing(db), regions=list(map(dict, regions)), roots=list(map(dict, roots)))
 
@@ -138,7 +141,7 @@ def parse_bounds(raw):
 
 
 def criteria(params):
-    clauses = ["root_id=0" if params.get("demo") == "1" else "root_id>0"]
+    clauses = ["root_id=0" if params.get("demo") == "1" else "root_id>0 AND absent=0"]
     values = []
     if params.get("view") == "favorites":
         clauses.append("favorite=1")
@@ -248,7 +251,7 @@ def set_location(db, atlas, image_id, lon, lat):
     country, region, iso = atlas.locate(lon, lat)
     changed = db.execute("""UPDATE images SET lon=?, lat=?, west=?, east=?, south=?, north=?,
                             country=?, region=?, iso=?, manual=1, error=NULL
-                            WHERE id=? AND root_id>0 AND width>0 AND (lon IS NULL OR manual=1)""",
+                            WHERE id=? AND root_id>0 AND absent=0 AND width>0 AND (lon IS NULL OR manual=1)""",
                          (lon, lat, lon, lon, lat, lat, country, region, iso, image_id))
     if not changed.rowcount:
         raise ValueError("موقعیت این فایل قابل ویرایش نیست.")

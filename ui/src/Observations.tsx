@@ -90,7 +90,7 @@ function TimePage({data,place}:{data:History;place:Place}) {
           {other.map(e=><p key={e.id}><bdi>{e.name}</bdi> • {e.error||'پیکسل نامعتبر یا بیرون رستر'}</p>)}</section>}
       </div>
     </div>
-    {data.items.some(e=>e.legacy) && <p>برای تکمیل تاریخ‌های کاتالوگ قدیمی، پوشه را یک بار «بررسی مجدد» کنید.</p>}
+    {data.items.some(e=>e.legacy) && <p>تاریخ‌های کاتالوگ قدیمی هنگام همگام‌سازی پوشه تکمیل می‌شوند.</p>}
     <p>{num(data.missing)} فایل بدون مرجع مکانی قابل استفاده در آرشیو، خارج از جست‌وجوی نقطه‌اند.</p>
   </>;
 }

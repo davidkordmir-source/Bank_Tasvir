@@ -15,7 +15,7 @@ from rasterio.windows import Window
 from shapely.affinity import translate
 
 from .analysis import footprint
-from .geo import OPTIONS, read_pixels
+from .geo import FILE_CHANGED, OPTIONS, read_pixels
 
 SOURCE_LIMIT = 1536
 DISPLAY_LIMIT = 1024
@@ -76,7 +76,7 @@ def preview(row, bounds, width, height):
     path = Path(row["path"])
     stat = path.stat()
     if stat.st_mtime_ns != row["mtime"] or stat.st_size != row["size"]:
-        raise ValueError("فایل تغییر کرده است. پوشه را دوباره بررسی کنید.")
+        raise ValueError(FILE_CHANGED)
     with rasterio.Env(**OPTIONS), rasterio.open(path, driver="GTiff") as ds:
         if not ds.crs or ds.transform.is_identity or not ds.transform.determinant:
             raise ValueError("مرجع مکانی معتبر در فایل موجود نیست.")

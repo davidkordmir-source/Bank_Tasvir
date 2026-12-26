@@ -28,9 +28,7 @@ def main():
         try:
             server.serve_forever()
         except KeyboardInterrupt:
-            server.scanner.stop.set()
-            if server.scanner.worker:
-                server.scanner.worker.join(timeout=10)
+            pass  # The server context closes manual and background scans together.
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ import {ChangeDialog, Place, PlanDialog, TimeDialog} from './Observations';
 import {DistrictTree, Saved} from './Districts';
 import {AtlasMap} from './Map';
 import {DetailDialog, Favorite, FilterDialog, Help, ImportDialog, Preview} from './Dialogs';
-import {api, Bounds, Country, faDate, Filters, groupCountries, initial, normalizeNumbers, num, Photo, Results, Scan, size, sorts, Summary, views} from './model';
+import {api, Bounds, Country, faDate, Filters, groupCountries, initial, normalizeNumbers, num, Photo, photoVersion, Results, Scan, size, sorts, Summary, views} from './model';
 import '@fontsource-variable/vazirmatn';
 import './style.css';
 
@@ -81,6 +81,8 @@ function App() {
   const countries = useMemo(() => groupCountries(summary), [summary]);
   const query = new URLSearchParams({...filters, project:project?.key ?? '', demo:demo ? '1' : '0', revision:String(revision)}).toString();
   const running = scan?.phase === 'running';
+  const offline = (photo: Photo) => !!summary?.roots.some(root => root.id === photo.root_id && scan?.offline.includes(root.path));
+  const pairVersion = pair.map(photoVersion).join(',');
 
   function update(patch: Partial<Filters>) {
     setFilters(current => ({...current, ...patch}));
@@ -140,14 +142,6 @@ function App() {
   }
 
   useEffect(() => {
-    const controller = new AbortController();
-    const settings = {signal: controller.signal};
-    Promise.all([api<Summary>('summary', undefined, settings.signal),api<Scan>('status', undefined, settings.signal)])
-      .then(([stats,status]) => {
-        const mode = localStorage.getItem('bank-archive');
-        setDemo(mode ? mode === 'demo' : stats.roots.length === 0 && !stats.districts.length);
-        setScan(status);
-      }).catch(showError);
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { setMobileMenu(false); setExpanded(false); }
       if (e.key === '/' && !(e.target instanceof HTMLInputElement) && !document.querySelector('dialog') && document.activeElement !== input.current) {
@@ -156,7 +150,7 @@ function App() {
       }
     };
     document.addEventListener('keydown', key);
-    return () => {controller.abort(); document.removeEventListener('keydown', key);};
+    return () => document.removeEventListener('keydown', key);
   }, []);
 
   useEffect(() => {
@@ -185,30 +179,78 @@ function App() {
     if (demo === undefined) return;
     const controller = new AbortController();
     api<Results>('images?' + query + '&page=' + page + '&sort=' + sort, undefined, controller.signal)
-      .then(setResult).catch(e => {if (!controller.signal.aborted) {setResult(undefined); showError(e);}});
+      .then(data => {
+        if (controller.signal.aborted) return;
+        setResult(data);
+        if (data.page !== page) setPage(data.page);
+      }).catch(e => {if (!controller.signal.aborted) {setResult(undefined); showError(e);}});
     return () => controller.abort();
   }, [demo,query,page,sort]);
 
   useEffect(() => {gallery.current?.scrollTo(0,0);}, [filters,page,sort,demo]);
   useEffect(() => {
-    if (!running) return;
-    let active = true;
-    let tick = 0;
-    const timer = setInterval(async () => {
+    // Keep a single request in flight, even when the server is slow or restarting.
+    const controller = new AbortController();
+    const {signal} = controller;
+    let recovering = false;
+    let timer = window.setTimeout(poll, scan ? 1000 : 0);
+    async function poll() {
       try {
-        const state = await api<Scan>('status');
-        if (!active) return;
-        setScan(state);
-        if (state.phase !== 'running') {
-          refresh();
-          setNotice(state.phase === 'done'
-            ? num(state.scanned) + ' فایل بررسی شد • ' + num(state.errors) + ' بدون موقعیت' + (state.warning ? ' • برخی مسیرها در دسترس نبودند' : '')
-            : state.warning || 'بررسی متوقف شد. برای ادامه پوشه را دوباره بررسی کنید.');
-        } else if (++tick % 5 === 0) refresh();
-      } catch (e) {showError(e as Error);}
-    }, 1000);
-    return () => {active = false; clearInterval(timer);};
-  }, [running]);
+        const state = await api<Scan>('status', undefined, signal);
+        if (signal.aborted) return;
+        if (!scan) {
+          const stats = await api<Summary>('summary', undefined, signal);
+          const mode = localStorage.getItem('bank-archive');
+          setDemo(mode ? mode === 'demo' : stats.roots.length === 0 && !stats.districts.length);
+          setScan(state);
+          return;
+        }
+        const finished = running && state.phase !== 'running';
+        const changed = recovering || scan.revision !== state.revision || scan.offline.join('\0') !== state.offline.join('\0');
+        if (finished || changed) refresh();
+        if (finished) setNotice(state.phase === 'done'
+          ? num(state.scanned) + ' فایل بررسی شد • ' + num(state.errors) + ' بدون موقعیت' + (state.warning ? ' • برخی مسیرها در دسترس نبودند' : '')
+          : state.warning || 'بررسی متوقف شد. همگام‌سازی خودکار ادامه دارد.');
+        if (running || changed || scan.phase !== state.phase || scan.started !== state.started) {
+          setScan(state);
+          return;
+        }
+      } catch (e) {
+        recovering = true;
+        if (!scan || running) showError(e as Error);
+      }
+      if (!signal.aborted) timer = window.setTimeout(poll, 1000);
+    }
+    return () => {controller.abort(); clearTimeout(timer);};
+  }, [scan]);
+
+  useEffect(() => {
+    // Selected images can be outside the current page or filters.
+    const selected = [detail, focus, pickFor, ...pair].filter((p): p is Photo => !!p && p.sample === null);
+    const controller = new AbortController();
+    for (const id of new Set(selected.map(p => p.id))) {
+      api<Photo>('item?id=' + id, undefined, controller.signal).then(sync).catch(error => {
+        if (error.status === 400 || error.status === 404) sync(null);
+        else showError(error);
+      });
+      function sync(photo: Photo | null) {
+        if (controller.signal.aborted) return;
+        if (detail?.id === id) {
+          setDetail(current => current === detail ? photo : current);
+          if (!photo) setPoint(undefined);
+        }
+        if (pickFor?.id === id) setPickFor(current => current === pickFor ? photo : current);
+        if (focus?.id === id && (!photo || photoVersion(photo) !== photoVersion(focus)))
+          setFocus(current => current === focus ? photo : current);
+        if (pair.some(p => p.id === id)) {
+          const valid = photo && photo.lon !== null && !photo.manual && !photo.error && photo.crs;
+          setPair(current => current.flatMap(p => p.id !== id ? [p] : valid ? [photo] : []));
+          if (!valid) setDialog(d => d === 'compare' || d === 'change' ? '' : d);
+        }
+      }
+    }
+    return () => controller.abort();
+  }, [scan?.revision]);
 
   async function start(path: string) {
     const state = await api<Scan>('scan', {path});
@@ -240,7 +282,11 @@ function App() {
           {search ? <button className="plain" aria-label="پاک کردن جست‌وجو" onClick={() => setSearch('')}><X size={15}/></button> : <kbd>/</kbd>}
         </div>
         <div className="spacer"/>
-        <div className="offline"><i/> آفلاین</div>
+        {!demo && !!summary?.roots.length
+          ? <button className="offline" onClick={() => setDialog('import')}>
+            {scan?.offline.length ? <><MapPinOff size={15}/> دسترسی ناقص به پوشه‌ها</> : <><i/> همگام‌سازی خودکار</>}
+          </button>
+          : <div className="offline"><i/> آفلاین</div>}
         <div className="export-options" onBlur={e => {if (!e.currentTarget.contains(e.relatedTarget)) setExportOpen(false);}}>
           <button className="secondary export" title="خروجی نتایج" onClick={() => setExportOpen(!exportOpen)}><ArrowDownToLine size={17}/><span>خروجی</span></button>
           {exportOpen && <div className="menu">
@@ -337,21 +383,22 @@ function App() {
           </p>}
           {result?.count === 0 && <div className="empty">
             <Images size={31}/>
-            <h3>{active ? 'تصویری با این مشخصات پیدا نشد' : running ? 'در حال خواندن فایل‌ها…' : 'پوشهٔ تصاویر خود را اضافه کنید'}</h3>
+            <h3>{active ? 'تصویری با این مشخصات پیدا نشد' : running ? 'در حال خواندن فایل‌ها…'
+              : summary?.roots.length ? 'تصاویر تازهٔ پوشه‌ها اینجا نمایش داده می‌شوند' : 'پوشهٔ تصاویر خود را اضافه کنید'}</h3>
             {active ? <button className="secondary" onClick={() => update(initial)}>نمایش همه تصاویر</button>
               : !running && <button className="primary" onClick={() => setDialog('import')}><FolderPlus size={17}/> افزودن پوشه</button>}
           </div>}
           <div className={list ? 'cards list' : 'cards'}>
             {result?.items.map(photo => <article key={photo.id}>
               <button className="card" onClick={() => setDetail(photo)}>
-                <div className="thumb"><Preview photo={photo}/></div>
+                <div className="thumb"><Preview offline={offline(photo)} photo={photo}/></div>
                 <div className="caption">
                   <strong dir="auto" title={photo.name}>{photo.name}</strong>
                   <span><MapPin size={14}/>{photo.country || 'بدون موقعیت'}{photo.region && '، ' + photo.region}</span>
                 </div>
                 <time dateTime={photo.date}>{faDate(photo.date)}</time>
               </button>
-              <CardAnalysis key={query} photo={photo} area={area} pair={pair}
+              <CardAnalysis key={[project?.key,filters.bbox,photoVersion(photo)].join(':')} photo={photo} area={area} pair={pair}
                 selection={{project:project?.key ?? '', bbox:filters.bbox}} toggle={p =>
                 setPair(prev => prev.some(item => item.id === p.id) ? prev.filter(item => item.id !== p.id) : [...prev,p])}/>
               <Favorite photo={photo} toggle={toggle}/>
@@ -370,12 +417,12 @@ function App() {
     {dialog === 'filter' && <FilterDialog filters={filters} demo={!!demo} roots={summary?.roots ?? []}
       apply={({from,to,bands,root_id}) => update({from,to,bands,root_id})} close={() => setDialog('')}/>}
     {dialog==='time' && place && <TimeDialog place={place} close={()=>setDialog('')}/>}
-    {dialog==='change' && <ChangeDialog pair={pair} compare={()=>setDialog('compare')} close={()=>setDialog('')}/>}
+    {dialog==='change' && <ChangeDialog key={pairVersion} pair={pair} compare={()=>setDialog('compare')} close={()=>setDialog('')}/>}
     {dialog==='plan' && <PlanDialog query={query} close={()=>setDialog('')}/>}
     {dialog === 'gaps'  && <GapDialog query={query} close={() => setDialog('')}/>}
-    {dialog === 'compare' && <CompareDialog pair={pair} close={() => setDialog('')}/>}
+    {dialog === 'compare' && <CompareDialog key={pairVersion} pair={pair} close={() => setDialog('')}/>}
     {dialog === 'help' && <Help close={() => setDialog('')}/>}
-    {detail && <DetailDialog photo={detail} windows={!!scan?.windows} toggle={toggle} point={point}
+    {detail && <DetailDialog photo={detail} offline={offline(detail)} windows={!!scan?.windows} toggle={toggle} point={point}
       pick={() => {setPickFor(detail); setDetail(null); setHiddenMap(false); setExpanded(true);}}
       saved={p => {setDetail(p); setPoint(undefined); refresh();}}
       close={() => {setDetail(null); setPoint(undefined);}}

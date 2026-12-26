@@ -112,7 +112,7 @@ def existing(db, geom, area):
     west, south, east, north = geom.bounds
     rows = db.execute("""SELECT id,outline FROM images WHERE id IN
         (SELECT image_id FROM footprints WHERE east>? AND west<? AND north>? AND south<?)
-        AND root_id>0 AND NOT coalesce(manual,0) AND error IS NULL AND crs!='' AND outline IS NOT NULL""",
+        AND root_id>0 AND absent=0 AND NOT coalesce(manual,0) AND error IS NULL AND crs!='' AND outline IS NOT NULL""",
         (west, east, south, north))
     shp.prepare(geom)
     for row in rows:

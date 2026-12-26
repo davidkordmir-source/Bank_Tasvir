@@ -11,6 +11,8 @@ export type Photo = {
   path: string;
   name: string;
   size: number;
+  seen: number | null;
+  mtime: number | null;
   date: string;
   date_source: 'tiff'|'mtime'|null;
   coverage?: number|null;
@@ -62,6 +64,8 @@ export type Summary = {
 };
 export type Scan = {
   phase: 'idle' | 'running' | 'done' | 'cancelled' | 'failed';
+  revision: number;
+  offline: string[];
   windows: boolean;
   folder: string;
   scanned: number;
@@ -98,8 +102,12 @@ export async function api<T>(url: string, body?: object, signal?: AbortSignal): 
     }),
   });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || 'درخواست انجام نشد.');
+  if (!response.ok) throw Object.assign(new Error(result.error || 'درخواست انجام نشد.'), {status: response.status});
   return result;
+}
+
+export function photoVersion(photo: Photo) {
+  return photo.seen ?? `${photo.mtime}-${photo.size}`;
 }
 
 export function groupCountries(summary?: Summary) {
