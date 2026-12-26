@@ -31,18 +31,11 @@ export function PlanetDialog({current,problem,windows,close}:{
       <bdi dir="ltr">{current.path}</bdi>
     </div> : <p>جزئیات شهری جهانی فعال نیست. در حالت سبک فقط بسته‌های محلی نصب‌شده را می‌بینید.</p>}
     <p>برای خیابان‌ها، ساختمان‌ها و نام‌ها، یک آرشیو برداری <bdi>Protomaps Basemap v4</bdi> را روی یک درایو محلی مانند NTFS نگه دارید. وضوح و کامل بودن داده در هر منطقه فرق می‌کند.</p>
-    <details className="planet-download" open={!current}>
-      <summary>دریافت اختیاری فایل جهانی</summary>
-      <p>نسخهٔ ۱۱ اوت ۲۰۲۶ حدود ۱۲۸ گیگابایت دودویی است. دست‌کم ۱۳۰ گیگابایت دودویی فضای آزاد در مقصد در نظر بگیرید. فایل را بدون استخراج نگه دارید.</p>
-      <a target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
-        href="https://maps.protomaps.com/builds">باز کردن فهرست رسمی دانلودها در اینترنت ↗</a>
-      <p>فایل <bdi>20260811.pmtiles</bdi> یا یک نسخهٔ کامل سری ۴ با زوم ۰ تا ۱۵ را دریافت کنید. حجم نسخه‌های جدیدتر را پیش از دانلود بررسی کنید.</p>
-    </details>
     <form onSubmit={e=>{e.preventDefault();void select(false);}}>
       <label htmlFor="planet-file">فایل موجود روی این دستگاه</label>
       <div className="input-row">
         <input id="planet-file" value={path} onChange={e=>setPath(e.target.value)} dir="ltr"
-          placeholder={'D:\\Maps\\20260811.pmtiles'}/>
+          placeholder={windows ? 'D:\\Maps\\world.pmtiles' : '/maps/world.pmtiles'}/>
         {windows && <button className="secondary" type="button" disabled={busy} onClick={()=>void select(true)}>
           <FolderOpen size={17}/>انتخاب</button>}
       </div>

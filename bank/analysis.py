@@ -40,6 +40,7 @@ def project(data):
         if not features or len(features) > 2000:
             raise ValueError(error)
         parts = []
+        polygons = points = 0
         for obj in features:
             if obj.get("type") == "Feature":
                 if "crs" in obj:
@@ -48,9 +49,15 @@ def project(data):
             if obj["type"] not in ("Polygon", "MultiPolygon") or "crs" in obj or "crs" in data:
                 raise ValueError(error)
             polys = [obj["coordinates"]] if obj["type"] == "Polygon" else obj["coordinates"]
+            polygons += len(polys)
+            if not polys or polygons > 5000:
+                raise ValueError(error)
             for poly in polys:
+                if not poly or len(poly) > 512:
+                    raise ValueError(error)
                 for ring in poly:
-                    if len(ring) < 4 or ring[0] != ring[-1]:
+                    points += len(ring)
+                    if points > 60000 or len(ring) < 4 or ring[0] != ring[-1]:
                         raise ValueError(error)
                     for point in ring:
                         if (len(point) not in (2, 3) or not all(type(v) in (float, int) and math.isfinite(v) for v in point)
@@ -61,7 +68,7 @@ def project(data):
                 raise ValueError(error)
             parts.append(geom)
         return shp.union_all(parts)
-    except (KeyError, AttributeError, TypeError, IndexError, ValueError, OverflowError, shp.errors.GEOSException):
+    except (KeyError, AttributeError, TypeError, IndexError, ValueError, OverflowError, RecursionError, shp.errors.GEOSException):
         raise ValueError(error) from None
 
 

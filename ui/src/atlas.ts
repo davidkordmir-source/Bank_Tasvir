@@ -1,10 +1,69 @@
 import L from 'leaflet';
+import type {Basemap} from './BasemapDialog';
 
 export const world: L.LatLngBoundsExpression = [[-90,-180],[90,180]];
+export function rasterBounds({bounds:[w,s,e,n]}: Basemap) {
+  return L.latLngBounds([s,w],[n,e]);
+}
+
+// Raster tiles require a reprojection on the local server. Leave room for
+// catalog and vector requests, and drop queued tiles on pan or zoom.
+class RasterTiles extends L.TileLayer {
+  private queue = new Map<HTMLElement, () => void>();
+  private loading = new Set<HTMLElement>();
+
+  constructor(url: string, options: L.TileLayerOptions) {
+    super(url,options);
+    this.on('tileabort tileunload', event => {
+      const {tile} = event as L.TileEvent;
+      this.queue.delete(tile);
+      if (this.loading.delete(tile)) queueMicrotask(() => this.next());
+    });
+  }
+
+  private next() {
+    for (const [image,start] of this.queue) {
+      if (this.loading.size >= 3) break;
+      this.queue.delete(image);
+      this.loading.add(image);
+      start();
+    }
+  }
+
+  protected createTile(coords: L.Coords, done: L.DoneCallback) {
+    const tile = document.createElement('img');
+    tile.alt = '';
+    const url = this.getTileUrl(coords);
+    const finish = (error?: Error) => {
+      if (!this.loading.delete(tile)) return;
+      if (tile.getAttribute('src') === url) done(error,tile);
+      this.next();
+    };
+    tile.addEventListener('load', () => finish(), {once:true});
+    tile.addEventListener('error', () => finish(new Error('خواندن کاشی ممکن نشد.')), {once:true});
+    this.queue.set(tile, () => {tile.src = url;});
+    this.next();
+    return tile;
+  }
+}
+
+export function satellite(base: Basemap) {
+  const layer = new RasterTiles('/basemap/'+encodeURIComponent(base.key)+'/{z}/{x}/{y}.png', {
+    className: 'satellite-tiles', bounds:rasterBounds(base), noWrap:true,
+    // Blue Marble reaches its native resolution around z7.4. Reuse its
+    // finest tiles for deeper zooms instead of requesting more resamples.
+    maxZoom:22, maxNativeZoom:base.custom ? 22 : 8, updateWhenZooming:false, updateWhenIdle:true,
+    keepBuffer:2, zIndex:2, opacity:0,
+  });
+  // Reveal the first frame together, so terrain never shows through in patches.
+  layer.once('load', () => layer.setOpacity(1));
+  return layer;
+}
+
 export function relief() {
   const tiles = L.tileLayer('/atlas/r/{z}/{x}/{y}.webp', {
     className:'relief-tiles', bounds:world, noWrap:true, maxNativeZoom:5,
-    maxZoom:22, updateWhenZooming:false, keepBuffer:1,
+    maxZoom:22, updateWhenZooming:false, updateWhenIdle:true, keepBuffer:1,
   });
   // Hide subpixel seams during fractional zoom.
   tiles.on('tileloadstart', (e: L.TileEvent) => {
@@ -14,8 +73,8 @@ export function relief() {
 }
 
 const styles = [
-  {color:'#c2f2ff',weight:1.25,opacity:.92},
-  {color:'#ffdfad',weight:1.65,opacity:1,dashArray:'6 3'},
+  {color:'#ddedf1',weight:1.25,opacity:.84},
+  {color:'#ffe2ae',weight:1.65,opacity:.95,dashArray:'6 3'},
   {color:'#65d1ee',weight:1.15,opacity:.9},
   {color:'#63c4ef',weight:1.05,opacity:.87},
 ];

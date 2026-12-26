@@ -23,18 +23,18 @@ class Theme:
 
 THEMES = {
     "graphite": Theme(
-        "گرافیت و لیمویی",
-        "#171A1C",
-        "#171A1C",
-        "#F4F4EE",
-        "#ADB2AD",
-        "#53585A",
-        "#DCF684",
-        "#182012",
-        "#2F3929",
-        "#24282A",
-        "#363C3D",
-        6,
+        "گرافیت و فیروزه‌ای",
+        "#091627",
+        "rgba(10,25,42,247)",
+        "#F0F6FF",
+        "#A4B8CF",
+        "#2B435B",
+        "#54EAC6",
+        "#042A2B",
+        "#123F47",
+        "#13283F",
+        "#203D56",
+        12,
     ),
     "ice": Theme(
         "شیشهٔ روشن و کبالت",
@@ -48,7 +48,7 @@ THEMES = {
         "#E1EBFF",
         "#EDF3FB",
         "#D3E4F9",
-        17,
+        12,
     ),
 }
 
@@ -70,35 +70,52 @@ def apply(app, c):
     app.setPalette(palette)
     app.setStyleSheet(f"""
     QWidget {{color:{c.ink};selection-background-color:{c.accent};selection-color:{c.on_accent}}}
-    QWidget#floatBox,QWidget#panel,QLabel#credit,QLabel#render,QWidget#mapTools {{
+    QWidget#floatBox,QWidget#panel,QLabel#render,QWidget#mapTools {{
        background:{c.glass};border:1px solid {c.line};border-radius:{c.radius}px}}
-    QLabel#credit,QLabel#render {{padding:2px 9px;font-size:11px;color:{c.muted};border-radius:{min(c.radius, 12)}px}}
+    QWidget#deck {{background:{c.surface};border-bottom:1px solid {c.line}}}
+    QWidget#ribbon {{background:{c.surface};border-top:1px solid {c.line}}}
+    QWidget#switch {{background:{c.card};border-radius:11px}}
+    QWidget#navigation {{background:{c.glass}; border:1px solid {c.line};border-radius:15px}}
+    QLabel#render {{padding:2px 9px;font-size:12px;color:{c.muted};border-radius:7px}}
+    QLabel#credit,QLabel#reading {{color:{c.muted};font-size:12px;border:0;background:transparent}}
+    QLabel#live {{font-size:13px;font-weight:bold;color:{c.accent}}}
+    QLabel#live[alert="true"] {{color:{'#FFBD73' if c.on_accent!='#FFFFFF' else '#974810'}}}
+    QLabel#subtitle {{font-size:12px;color:{c.muted}}}
+    QLabel#section {{font-size:17px;font-weight:bold;color:{c.ink}}}
+    QLabel#separator {{background:{c.line}}}
     QWidget#inspector {{background:{c.card};border-radius:{c.radius}px}}
-    QLabel#brand {{font-size:19px;font-weight:bold}}
+    QLabel#brand {{font-size:20px;font-weight:bold}}
     QLabel#heading {{font-weight:bold;font-size:15px}}
-    QLabel#hint {{font-size:12px;color:{c.muted}}}
+    QLabel#hint {{font-size:13px;color:{c.muted}}}
     QLabel#accent,QLabel#status {{color:{c.accent};font-weight:bold}}
     QPushButton,QLineEdit,QComboBox,QSpinBox,QPlainTextEdit {{
-      border:1px solid {c.line};border-radius:{min(c.radius, 12)}px;background:{c.card};padding:3px 7px}}
-    QPushButton#quiet,QToolButton {{border:1px solid transparent;background:transparent;border-radius:{min(c.radius, 12)}px;color:{c.muted}}}
+      border:1px solid {c.line};border-radius:8px;background:{c.card};padding:3px 7px}}
+    QPushButton#quiet,QToolButton {{border:1px solid transparent;background:transparent;border-radius:8px;color:{c.muted}}}
     QPushButton#tool {{text-align:left;padding:3px 12px}}
-    QToolButton {{font-size:11px}}
+    QToolButton {{font-size:12px}}
     QPushButton:checked,QPushButton#quiet:checked,QToolButton:checked {{color:{c.ink};background:{c.selected}}}
     QPushButton#primary,QPushButton#mode:checked,QPushButton#logo {{
        background:{c.accent};color:{c.on_accent};border-color:{c.accent};font-weight:bold}}
     QPushButton#mode {{border:1px solid transparent;background:transparent;color:{c.muted};font-size:13px;padding:2px 10px}}
     QPushButton:hover,QPushButton#quiet:hover,QPushButton#mode:hover,QToolButton:hover,QComboBox:hover {{
        background:{c.hover};color:{c.ink}}}
-    QPushButton#primary:hover,QPushButton#logo:hover {{border-color:{c.ink}}}
+    QPushButton#primary:hover,QPushButton#logo:hover {{background:{c.accent};color:{c.on_accent};border-color:{c.ink}}}
+    QPushButton#mode:checked {{background:{c.accent};color:{c.on_accent}}}
+    QToolButton:checked,QPushButton#quiet:checked {{color:{c.accent};background:{c.selected};font-weight:bold}}
+    QToolButton:pressed,QPushButton:pressed {{background:{c.selected}}}
+    QPushButton#primary:focus,QPushButton#mode:focus,QPushButton#logo:focus {{border:2px solid {c.ink}}}
+    QSlider::groove:horizontal {{height:5px;border-radius:2px;background:{c.line}}}
+    QSlider::handle:horizontal {{width:13px;margin:-4px 0;background:{c.accent};border-radius:6px}}
+    QCheckBox {{spacing:8px}}
     QPushButton:disabled,QComboBox:disabled {{color:{c.muted};background:{c.surface};border-color:{c.card}}}
     QPushButton:focus,QPushButton#quiet:focus,QToolButton:focus,QComboBox:focus,QSpinBox:focus,
     QLineEdit:focus,QPlainTextEdit:focus {{border:1px solid {c.accent}}}
     Picker::drop-down {{border:0;width:22px}}
     QTableWidget,QListWidget,QScrollArea {{background:transparent;border:none;outline:none}}
-    QTableWidget::item:selected {{background:transparent}}
+    QTableWidget {{selection-background-color:transparent}}
     QListWidget::item:selected {{background:{c.selected}}}
     QScrollBar:vertical,QScrollBar:horizontal {{background:transparent;border:0;width:8px;height:8px}}
-    QScrollBar::handle {{background:{c.line};border-radius:4px;min-width:32px;min-height:32px}}
+    QScrollBar::handle {{background:{c.line};border-radius:3px;min-width:32px;min-height:32px}}
     QScrollBar::handle:hover {{background:{c.accent}}}
     QScrollBar::add-line,QScrollBar::sub-line {{width:0;height:0}}
     QScrollBar::add-page,QScrollBar::sub-page {{background:none}}

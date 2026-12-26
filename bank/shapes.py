@@ -18,7 +18,7 @@ from rasterio.errors import RasterioError
 from rasterio.warp import transform
 from shapely.geometry import mapping, shape
 
-from .geo import OPTIONS
+from .safety import OPTIONS, check_wkt, check_zip_directory
 
 MAX_UPLOAD = 8 * 1024**2
 MAX_EXPANDED = 16 * 1024**2
@@ -33,19 +33,26 @@ def safe_name(name):
     if not isinstance(name, str) or not name or len(name) > 512:
         raise ValueError(INVALID)
     path = PurePosixPath(name.replace("\\", "/"))
-    if path.is_absolute() or ":" in name or ".." in path.parts or "\0" in name:
+    if path.is_absolute() or ":" in name or ".." in path.parts or any(ord(c) < 32 for c in name):
         raise ValueError("مسیر ناامن در پروندهٔ ورودی.")
     return path
 
 
 def zip_members(data):
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+    stream = io.BytesIO(data)
+    check_zip_directory(stream, 32, 128 * 1024)
+    with zipfile.ZipFile(stream) as archive:
         entries = archive.infolist()
         if len(entries) > 32 or sum(entry.file_size for entry in entries) > MAX_EXPANDED:
             raise ValueError("حد ZIP پس از باز شدن ۱۶ مگابایت و ۳۲ ورودی است.")
+        names = set()
         for entry in entries:
             path = safe_name(entry.orig_filename)
-            if (entry.flag_bits & 1 or stat.S_ISLNK(entry.external_attr >> 16)
+            if str(path).casefold() in names:
+                raise ValueError(INVALID)
+            names.add(str(path).casefold())
+            kind = stat.S_IFMT(entry.external_attr >> 16)
+            if (entry.flag_bits & 1 or kind not in (0, stat.S_IFDIR if entry.is_dir() else stat.S_IFREG)
                     or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
                     or entry.file_size > 200 * max(1, entry.compress_size)):
                 raise ValueError("نوع فشرده‌سازی یا ورودی ZIP مجاز نیست.")
@@ -64,6 +71,8 @@ def components(files):
     size = 0
     for item in files:
         name = safe_name(item["name"])
+        if len(item["data"]) > 4*((MAX_UPLOAD - size + 2)//3):
+            raise ValueError("حجم ورودی باید حداکثر ۸ مگابایت باشد.")
         raw = base64.b64decode(item["data"], validate=True)
         size += len(raw)
         if size > MAX_UPLOAD:
@@ -216,7 +225,7 @@ def read_layer(files, collect=None):
             try:
                 if len(parts[".prj"]) > 65536:
                     raise ValueError
-                crs = CRS.from_wkt(parts[".prj"].decode("utf-8-sig").strip())
+                crs = CRS.from_wkt(check_wkt(parts[".prj"].decode("utf-8-sig").strip()))
                 if not (crs.is_geographic or crs.is_projected):
                     raise ValueError
             except (ValueError, RasterioError):

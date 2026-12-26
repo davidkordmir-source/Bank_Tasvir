@@ -27,6 +27,14 @@ from bank import geo
 from test_districts import districts_zip
 
 
+def assert_only_basemap(reader):
+    # The source checkout may only contain the small packaged fallback.
+    packed = geo.DATA / "satellite.tif"
+    source = packed if packed.is_file() else geo.DATA / "bmng.jpg"
+    for call in reader.call_args_list:
+        assert Path(call.args[0]) == source, call
+
+
 def wait(check):
     end = time.monotonic() + 22
     while not check():
@@ -217,7 +225,7 @@ def check(root, args):
     if args.capture:
         w.grab().save(str(args.capture / "archive.png"))
     w.close()
-    with patch("rasterio.open", side_effect=AssertionError("TIFF rescan")):
+    with patch("rasterio.open", wraps=rasterio.open) as reader:
         w = Window(root)
         w.show()
         wait(lambda: len(w.items) == 2)
@@ -225,6 +233,7 @@ def check(root, args):
         if args.planet:
             assert w.map.planet.archive
         w.close()
+    assert_only_basemap(reader)
     assert before == {f: hashlib.sha256(f.read_bytes()).digest() for f in images.iterdir()}
     print(
         "PASS catalog, scan, map, shapes, groups, coverage, history, changes, restart, immutable TIFFs"

@@ -3,12 +3,13 @@ import {createRoot} from 'react-dom/client';
 import {
   ArrowDownToLine, ArrowDownWideNarrow, ChevronDown, ChevronLeft, ChevronRight, CircleHelp,
   Database, FolderPlus, Globe2, HardDrive, Images, LayoutGrid, List, MapPin, MapPinOff,
-  Menu, PanelRightClose, Plus, RefreshCw, Search, SlidersHorizontal, Star, X,
+  Menu, PanelRightClose, RefreshCw, Search, SlidersHorizontal, Star, X, LocateFixed, CalendarDays, ShieldCheck,
 } from 'lucide-react';
 import {AnalysisBar, CardAnalysis, CompareDialog, GapDialog, Project} from './Analysis';
 import {ChangeDialog, Place, PlanDialog, TimeDialog} from './Observations';
 import {DistrictTree, Saved} from './Districts';
 import {AtlasMap} from './Map';
+import {SplitHandle} from './SplitHandle';
 import {DetailDialog, Favorite, FilterDialog, Help, ImportDialog, Preview} from './Dialogs';
 import {api, Bounds, Country, faDate, Filters, groupCountries, initial, normalizeNumbers, num, Photo, photoVersion, Results, Scan, size, sorts, Summary, views} from './model';
 import '@fontsource-variable/vazirmatn';
@@ -63,7 +64,9 @@ function App() {
   const [revision, setRevision] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [hiddenMap, setHiddenMap] = useState(false);
+  const [highlighted,setHighlighted] = useState<number>();
   const [mobileMenu, setMobileMenu] = useState(false);
+  const [collapsed,setCollapsed] = useState(false);
   const [list, setList] = useState(false);
   const [dialog, setDialog] = useState<'import'|'filter'|'help'|'gaps'|'compare'|'plan'|'change'|'time'|''>('');
   const [detail, setDetail] = useState<Photo | null>(null);
@@ -143,8 +146,10 @@ function App() {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog')) return;
       if (e.key === 'Escape') { setMobileMenu(false); setExpanded(false); }
-      if (e.key === '/' && !(e.target instanceof HTMLInputElement) && !document.querySelector('dialog') && document.activeElement !== input.current) {
+      if (e.key === 'F1') {e.preventDefault(); setDialog('help');}
+      if (e.key === '/' && !(e.target instanceof HTMLInputElement) && document.activeElement !== input.current) {
         e.preventDefault();
         input.current?.focus();
       }
@@ -267,17 +272,25 @@ function App() {
   const hasFilters = !!(filters.from || filters.to || filters.root_id || filters.bands);
   const active = area || hasFilters || filters.bbox || filters.q || filters.country || filters.view !== 'all';
   const title = project?.path?.split(' / ').at(-1) || filters.region || filters.country || (filters.q ? 'نتایج جست‌وجو' : views[filters.view]);
-  return <div className={'app' + (mobileMenu ? ' menu-open' : '')}>
+  return <div className={'app' + (mobileMenu ? ' menu-open' : '') + (collapsed ? ' collapsed' : '')}>
     <header className="top">
       <div className="brand">
-        <button className="plain mobile-toggle" title="منو" onClick={() => setMobileMenu(!mobileMenu)}><Menu/></button>
-        <div className="logo" aria-hidden="true"><i/><i/><i/></div>
-        <h1>بانک تصویر</h1>
+        <button className="plain mobile-toggle" title="منو" aria-expanded={mobileMenu} aria-controls="library"
+          onClick={() => setMobileMenu(!mobileMenu)}>{mobileMenu ? <X/> : <Menu/>}</button>
+        <svg className="logo" aria-hidden="true" viewBox="0 0 44 44" fill="none">
+          <path d="M3 28.5 22 39l19-10.5M3 21.5 22 32l19-10.5" stroke="currentColor" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round"/>
+          <path d="M3 14.5Q2 14 3 13.4L21 3.2Q22 2.6 23 3.2L41 13.4Q42 14 41 14.5L23 24.7Q22 25.3 21 24.7Z" fill="currentColor"/>
+          <path d="m10 18 7-5 5 3 7-5 8 5" stroke="#092432" strokeWidth="2.1" strokeLinejoin="round"/>
+          <circle cx="21" cy="9.5" r="2" fill="#092432"/>
+        </svg>
+        <div className="wordmark"><h1>بانک تصویر</h1><span>آرشیو تصاویر ماهواره‌ای</span></div>
       </div>
       <div className="tools">
+        <button className="plain nav-toggle" title={collapsed?'نمایش کتابخانه':'جمع کردن کتابخانه'}
+          aria-controls="library" aria-expanded={!collapsed} onClick={()=>setCollapsed(!collapsed)}><PanelRightClose size={19}/></button>
         <div className="search">
           <Search size={19}/>
-          <input ref={input} aria-label="جست‌وجو" placeholder="جست‌وجو در نام تصویر، کشور یا منطقه..." value={search}
+          <input ref={input} aria-label="جست‌وجو" placeholder="جست‌وجوی تصویر، کشور یا منطقه…" value={search}
             onChange={e => setSearch(e.target.value)}/>
           {search ? <button className="plain" aria-label="پاک کردن جست‌وجو" onClick={() => setSearch('')}><X size={15}/></button> : <kbd>/</kbd>}
         </div>
@@ -286,7 +299,7 @@ function App() {
           ? <button className="offline" onClick={() => setDialog('import')}>
             {scan?.offline.length ? <><MapPinOff size={15}/> دسترسی ناقص به پوشه‌ها</> : <><i/> همگام‌سازی خودکار</>}
           </button>
-          : <div className="offline"><i/> آفلاین</div>}
+          : <div className="offline"><ShieldCheck size={16}/> حالت آفلاین</div>}
         <div className="export-options" onBlur={e => {if (!e.currentTarget.contains(e.relatedTarget)) setExportOpen(false);}}>
           <button className="secondary export" title="خروجی نتایج" onClick={() => setExportOpen(!exportOpen)}><ArrowDownToLine size={17}/><span>خروجی</span></button>
           {exportOpen && <div className="menu">
@@ -294,17 +307,18 @@ function App() {
             <a download href={'/api/export?format=geojson&' + query} onClick={() => setExportOpen(false)}>پوشش GeoJSON</a>
           </div>}
         </div>
-        <button className="primary add" title="افزودن پوشه" onClick={() => setDialog('import')}><Plus size={19}/><span>افزودن پوشه</span></button>
+        <button className="primary add" title="افزودن پوشه" onClick={() => setDialog('import')}><FolderPlus size={18}/><span>افزودن پوشه</span></button>
       </div>
     </header>
     {mobileMenu && <div className="backdrop" onClick={() => setMobileMenu(false)}/>}
-    <aside>
+    <aside id="library" aria-label="کتابخانه">
       <section className="library">
         <h2>کتابخانه</h2>
         {(Object.keys(views) as Filters['view'][]).map(view => {
           const Icon = {all: Images, favorites: Star, missing: MapPinOff}[view];
           const count = view === 'all' ? summary?.total : summary?.[view];
-          return <button key={view} className={!project?.path && !filters.country && filters.view === view ? 'active' : ''}
+          const selected = !project?.path && !filters.country && filters.view === view;
+          return <button key={view} className={selected ? 'active' : ''} aria-current={selected ? 'page' : undefined}
             onClick={() => {update({...initial,view}); setMobileMenu(false);}}>
             <Icon size={18}/><span>{views[view]}</span><small>{num(count ?? 0)}</small>
           </button>;
@@ -323,12 +337,12 @@ function App() {
           <span>{demo ? 'آرشیو نمونه' : 'آرشیو من'}<small>{demo ? 'رفتن به آرشیو من' : size(summary?.size ?? 0) + ' • دیدن نمونه‌ها'}</small></span>
           <ChevronLeft size={16}/>
         </button>
-        <button className="help" onClick={() => setDialog('help')}><CircleHelp size={17}/> راهنمای برنامه</button>
+        <button className="help" onClick={() => setDialog('help')}><CircleHelp size={17}/> راهنمای برنامه <kbd>F1</kbd></button>
       </div>
     </aside>
     <main className={expanded ? 'expanded' : hiddenMap ? 'no-map' : ''}>
       {demo !== undefined && <AtlasMap windows={!!scan?.windows} categories={{items:summary?.districts ?? [],saved}} query={query} onProject={loadProject} bbox={filters.bbox} project={project?.geometry} focus={focus} expanded={expanded}
-        destination={destination} picking={!!pickFor||timePick} timePick={timePick} onPick={(latlng,radius) => {
+        destination={destination} highlighted={highlighted} onHighlight={setHighlighted} picking={!!pickFor||timePick} timePick={timePick} onPick={(latlng,radius) => {
           if(timePick) {
             setTimePick(false);
             if(latlng && radius) {
@@ -344,19 +358,20 @@ function App() {
         }}
         onExpand={() => setExpanded(!expanded)} onArea={bbox => update({bbox})}
         onOpen={id => api<Photo>('item?id=' + id).then(setDetail).catch(showError)} onError={setNotice}/>}
-      <div className="browse">
+      <SplitHandle/>
+      <div className="browse" id="image-catalog">
         {running && <button className="scan-state" onClick={() => setDialog('import')}><RefreshCw className="spin" size={15}/>
           در حال بررسی پوشه‌ • {num(scan.scanned)} تصویر <span>جزئیات و توقف</span></button>}
-        <AnalysisBar area={area} demo={!!demo} pair={pair} clear={() => setPair([])} show={name=>{
-            if(name==='time'){setHiddenMap(false);setTimePick(true);}
-            else setDialog(name);
-          }}
-          error={setNotice} load={loadProject}/>
-        <div className="toolbar">
+        <div className={demo && !active ? 'toolbar compact' : 'toolbar'}>
           <div className="collection-title">
-            <h2>{title}</h2><span>{num(result?.count ?? 0)} تصویر</span>
+            <h2 title={title}>{title}</h2><span aria-live="polite">{num(result?.count ?? 0)} تصویر</span>
             {active && <button className="clear" title="حذف محدودیت‌ها" onClick={() => update(initial)}><X size={14}/>{area ? 'محدوده' : 'پاک کردن'}</button>}
           </div>
+          <AnalysisBar area={area} demo={!!demo} pair={pair} clear={() => setPair([])} show={name=>{
+              if(name==='time'){setHiddenMap(false);setTimePick(true);}
+              else setDialog(name);
+            }}
+            error={setNotice} load={loadProject}/>
           <div className="spacer"/>
           <button className="plain map-toggle" onClick={() => setHiddenMap(!hiddenMap)} title={hiddenMap ? 'نمایش نقشه' : 'پنهان کردن نقشه'}>
             <PanelRightClose className={hiddenMap ? 'closed' : ''} size={17}/></button>
@@ -367,8 +382,8 @@ function App() {
             </select>
           </div>
           <div className="layout">
-            <button title="نمای شبکه‌ای" className={!list ? 'selected' : ''} onClick={() => setList(false)}><LayoutGrid size={17}/></button>
-            <button title="نمای فهرست" className={list ? 'selected' : ''} onClick={() => setList(true)}><List size={19}/></button>
+            <button title="نمای شبکه‌ای" aria-pressed={!list} className={!list ? 'selected' : ''} onClick={() => setList(false)}><LayoutGrid size={17}/></button>
+            <button title="نمای فهرست" aria-pressed={list} className={list ? 'selected' : ''} onClick={() => setList(true)}><List size={19}/></button>
           </div>
         </div>
         <div ref={gallery} className="gallery">
@@ -389,18 +404,22 @@ function App() {
               : !running && <button className="primary" onClick={() => setDialog('import')}><FolderPlus size={17}/> افزودن پوشه</button>}
           </div>}
           <div className={list ? 'cards list' : 'cards'}>
-            {result?.items.map(photo => <article key={photo.id}>
+            {result?.items.map(photo => <article key={photo.id} className={photo.id === highlighted ? 'linked' : ''}
+              onMouseEnter={()=>setHighlighted(photo.id)} onMouseLeave={()=>setHighlighted(undefined)}
+              onFocus={()=>setHighlighted(photo.id)} onBlur={()=>setHighlighted(undefined)}>
               <button className="card" onClick={() => setDetail(photo)}>
                 <div className="thumb"><Preview offline={offline(photo)} photo={photo}/></div>
                 <div className="caption">
                   <strong dir="auto" title={photo.name}>{photo.name}</strong>
                   <span><MapPin size={14}/>{photo.country || 'بدون موقعیت'}{photo.region && '، ' + photo.region}</span>
                 </div>
-                <time dateTime={photo.date}>{faDate(photo.date)}</time>
+                <time dateTime={photo.date}><CalendarDays size={13}/>{faDate(photo.date)}</time>
               </button>
               <CardAnalysis key={[project?.key,filters.bbox,photoVersion(photo)].join(':')} photo={photo} area={area} pair={pair}
                 selection={{project:project?.key ?? '', bbox:filters.bbox}} toggle={p =>
                 setPair(prev => prev.some(item => item.id === p.id) ? prev.filter(item => item.id !== p.id) : [...prev,p])}/>
+              {photo.lon !== null && <button className="card-locate" title="یافتن روی نقشه"
+                onClick={()=>{setHiddenMap(false); setFocus({...photo});}}><LocateFixed size={16}/></button>}
               <Favorite photo={photo} toggle={toggle}/>
             </article>)}
           </div>

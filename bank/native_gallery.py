@@ -14,7 +14,7 @@ from . import native_pixels as pixels
 from .geo import DATA
 from .native_ui import Worker, image
 
-TEAL = "#50dfc7"
+TEAL = "#54EAC6"
 GOLD = "#ffbf60"
 ICONS = json.loads((DATA / "lucide.json").read_text(encoding="utf8"))
 
@@ -80,6 +80,8 @@ class Cards(QStyledItemDelegate):
         box = opt.rect.adjusted(3, 2, -3, -2)
         p.save()
         try:
+            # Remove the platform's square selection highlight behind rounded cards.
+            p.fillRect(opt.rect, QColor(theme.surface))
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(
                 QPen(QColor(theme.ink if focus else theme.accent), 1.5) if active else Qt.NoPen
@@ -90,10 +92,10 @@ class Cards(QStyledItemDelegate):
             if self.strip:
                 frame = box.adjusted(3, 3, -3, -25)
             else:
-                side = min(42, box.height() - 8)
+                side = min(48, box.height() - 10)
                 frame = QRect(box.right() - side - 8, box.center().y() - side // 2, side, side)
             path = QPainterPath()
-            path.addRoundedRect(frame, 5, 5)
+            path.addRoundedRect(frame, 7, 7)
             p.fillPath(path, QColor(theme.hover))
             if pic is not None and not isinstance(pic, str):
                 p.save()
@@ -116,10 +118,10 @@ class Cards(QStyledItemDelegate):
                 else:
                     icon(name, color, 22).paint(p, frame)
             font = opt.font
-            font.setPixelSize(13 if self.strip else 14)
+            font.setPixelSize(13 if self.strip else 15)
             font.setBold(True)
             p.setFont(font)
-            p.setPen(QColor(theme.ink))
+            p.setPen(QColor(theme.accent if active else theme.ink))
             text = box.adjusted(8, 0, -8, 0)
             if self.strip:
                 text.setTop(box.bottom() - 24)

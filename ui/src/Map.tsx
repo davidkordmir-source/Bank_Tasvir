@@ -1,8 +1,11 @@
 import {useEffect, useRef, useState} from 'react';
-import {Check, ChevronDown, Globe2, Crosshair, Layers, MapPinned, Maximize, Minus, Minimize, Plus, Scan, X} from 'lucide-react';
+import {Check, ChevronDown, Globe2, Crosshair, Layers, MapPinned, Maximize, Minus,
+  Minimize, Plus, Scan, X, ImagePlus, LocateFixed, Mountain, Map, Satellite} from 'lucide-react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import {addLinework, relief, world} from './atlas';
+import {addLinework, rasterBounds, relief, satellite, world} from './atlas';
+import {Basemap, BasemapDialog} from './BasemapDialog';
+import {mapMotion} from './mapMotion';
 import type {Categories} from './Districts';
 import {addStreets, extent, Pack} from './streets';
 import type {Planet} from './planet';
@@ -24,12 +27,15 @@ type Props = {
   onPick: (point?: L.LatLng,radius?:number) => void;
   focus: Photo | null;
   expanded: boolean;
+  highlighted?: number;
+  onHighlight: (id?:number) => void;
   onExpand: () => void;
   onArea: (bounds: string) => void;
   onOpen: (id: number) => void;
   onError: (message: string) => void;
 };
-const bases = {terrain: 'نقشهٔ طبیعی', satellite: 'ماهواره‌ای', political: 'مرز کشورها'};
+const bases = {satellite: 'ماهواره‌ای', terrain: 'نقشهٔ طبیعی', political: 'مرز کشورها'};
+const baseIcons = {satellite: Satellite, terrain: Mountain, political: Map};
 type Base = keyof typeof bases;
 const center = (g: Group): L.LatLngTuple => [g.lat, g.lon];
 const clampLon = (x: number) => Math.max(-180, Math.min(180, x));
@@ -45,12 +51,16 @@ function rectangles([w,s,e,n]: Bounds, color: string) {
 }
 function initialZoom(map: L.Map) {
   const pixels = map.getSize();
-  return Math.log2(Math.max(pixels.x / 512, pixels.y / 256));
+  return Math.log2(Math.max(.5, pixels.x / 512, pixels.y / 256));
 }
 function resetMap(map: L.Map) {
   const zoom = initialZoom(map);
   map.setMinZoom(zoom);
-  map.setView([17, 7], zoom, {animate: false});
+  map.setView([16, 7], zoom, {animate: false});
+}
+
+function belowPin(pos:L.Point, size:L.Point) {
+  return pos.y < 64 || (pos.x > size.x - (size.x < 570 ? 315 : 500) && pos.y < 122);
 }
 
 // The server bins large archives first. Coalesce adjacent bins that would
@@ -110,7 +120,7 @@ function drawLabels(map: L.Map, places: Places, labels: L.LayerGroup, groups: Gr
   const visible = map.getBounds().pad(.1);
   const size = map.getSize();
   const obstructsControl = (pos:L.Point) => pos.x < 42 || pos.x > size.x-42 || pos.y < 6 ||
-    pos.y > size.y-27 || (pos.x < 98 && pos.y < 230) || (pos.x > size.x-200 && pos.y < 110) ||
+    pos.y > size.y-27 || (pos.x < 98 && pos.y < 230) || (pos.x > size.x-500 && pos.y < 68) ||
     (pos.x < 230 && pos.y > size.y-65);
   const maxRank = zoom < 1.7 ? 2 : zoom < 2.5 ? 3 : zoom < 4 ? 4 : 7;
   for (const {properties: place} of places.features) {
@@ -120,7 +130,7 @@ function drawLabels(map: L.Map, places: Places, labels: L.LayerGroup, groups: Gr
       if (Math.abs(pos.x - pin.x) > 50) return false;
       const dy = pos.y - pin.y;
       if (groups.length > 24) return Math.abs(dy) < 28;
-      if (pin.y < 64) return dy > -12 && dy < 65;
+      if (belowPin(pin,size)) return dy > -12 && dy < 65;
       if (dy < -66 || dy > 14) return false;
       if (dy < -4) return true;
       pos.y = pin.y + 16;
@@ -131,7 +141,8 @@ function drawLabels(map: L.Map, places: Places, labels: L.LayerGroup, groups: Gr
     if (used.some(p => Math.abs(pos.x - p.x) < 85 && Math.abs(pos.y - p.y) < 28)) continue;
     used.push(pos);
     const label = document.createElement('span');
-    label.textContent = place.iso === 'US' ? 'آمریکا' : place.iso === 'CN' ? 'چین' : place.name;
+    const names: Record<string,string> = {US:'آمریکا',CN:'چین',CD:'کنگو'};
+    label.textContent = names[place.iso] ?? place.name;
     L.marker(map.containerPointToLatLng(pos), {
       icon: L.divIcon({html: label, className: 'country-name', iconSize: [100,24]}),
       interactive: false, keyboard: false, pane: 'shadowPane',
@@ -156,29 +167,60 @@ export function AtlasMap(props: Props) {
   const mapRef = useRef<L.Map | null>(null);
   const groupRef = useRef<Group[]>([]);
   const redrawLabels = useRef(() => {});
-  const [base, setBase] = useState<Base>('terrain');
+  const [base, setBase] = useState<Base>('satellite');
+  const [source,setSource] = useState<Basemap>();
+  const [editBase,setEditBase] = useState(false);
+  const [tileError,setTileError] = useState(false);
+  const [zoom,setZoom] = useState(0);
+  const motion = useRef<ReturnType<typeof mapMotion> | null>(null);
+  const custom = base === 'satellite' && source?.available && source.custom;
+  const BaseIcon = baseIcons[base];
   const [planet,setPlanet]=useState<Planet>();
   const [problem,setProblem]=useState('');
   const [configure,setConfigure]=useState(false);
   const [packs,setPacks] = useState<Pack[]>([]);
   const [detail,setDetail] = useState('');
+  const [showingStreets,setShowingStreets] = useState(false);
   const [layers, setLayers] = useState(false);
   const [draw, setDraw] = useState(false);
   const coords = useRef<HTMLSpanElement>(null);
   const callbacks = useRef(props);
   callbacks.current = props;
 
+  function showSource(next: Basemap) {
+    setSource(next);
+    setBase('satellite');
+    const map = mapRef.current!;
+    if (next.available && next.custom)
+      map.fitBounds(rasterBounds(next), {padding:[36,36],maxZoom:22,animate:false});
+    else resetMap(map);
+  }
+
   useEffect(() => {
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const map = L.map(element.current!, {
-      crs: L.CRS.EPSG4326, maxZoom: 16, zoomSnap: 0, zoomDelta: 1, maxBounds: world,
+      crs: L.CRS.EPSG4326, maxZoom: 22, zoomSnap: 0, zoomDelta: 1, maxBounds: world,
       maxBoundsViscosity: 1, zoomControl: false, attributionControl: false,
-      preferCanvas: true, fadeAnimation: false, boxZoom: false,
+      preferCanvas:true, fadeAnimation:false, boxZoom:false, scrollWheelZoom:false,
+      zoomAnimation:!reduced, inertia:!reduced, inertiaDeceleration:3000, inertiaMaxSpeed:1500,
     });
     mapRef.current = map;
     resetMap(map);
+    motion.current = mapMotion(map);
+    const elev = () => setZoom(map.getZoom());
+    map.on('zoomend',elev);
+    elev();
+    L.control.scale({position:'bottomleft',metric:true,imperial:false,maxWidth:94,updateWhenIdle:true}).addTo(map);
+    const controller = new AbortController();
+    api<Basemap>('basemap',undefined,controller.signal).then(config => {
+      if (controller.signal.aborted) return;
+      if (config.available && config.custom) showSource(config);
+      else setSource(config);
+    }).catch(() => {if (!controller.signal.aborted) setTileError(true);});
+    relief().addTo(map);
     const removeStreets = addStreets(map,(items,current,warning)=>{
       setPacks(items);setPlanet(current);setProblem(warning);
-    },setDetail);
+    },(text,visible)=>{setDetail(text);setShowingStreets(visible);});
     const removeLinework = addLinework(map, () => callbacks.current.onError('مرزهای محلی بارگذاری نشد.'));
     const labelGroup = L.layerGroup().addTo(map);
     Promise.all([
@@ -198,21 +240,47 @@ export function AtlasMap(props: Props) {
     map.on('mousemove', e => updateCoordinates(e.latlng));
     map.on('moveend', () => updateCoordinates(map.getCenter()));
     updateCoordinates(map.getCenter());
+    let resized = 0;
     const observer = new ResizeObserver(() => {
+      if (!element.current?.clientHeight || !element.current.clientWidth) return;
       const wasHome = map.getZoom() <= map.getMinZoom() + .01;
-      map.invalidateSize({pan: false});
+      map.invalidateSize({animate:false,debounceMoveend:true});
       map.setMinZoom(initialZoom(map));
-      if (wasHome) resetMap(map);
+      if (wasHome) {
+        cancelAnimationFrame(resized);
+        resized = requestAnimationFrame(() => resetMap(map));
+      }
     });
     observer.observe(element.current!);
-    return () => { observer.disconnect(); removeStreets(); removeLinework(); map.remove(); mapRef.current = null; };
+    return () => {
+      controller.abort();
+      cancelAnimationFrame(resized);
+      observer.disconnect();
+      motion.current?.destroy();
+      removeStreets();
+      removeLinework();
+      map.remove();
+      mapRef.current = null;
+    };
   }, []);
 
   useEffect(() => {
-    const layer = base === 'satellite' ? L.imageOverlay('/data/bmng.jpg', world, {className:'earth'}) : relief();
-    layer.addTo(mapRef.current!);
-    return () => {layer.remove();};
-  }, [base]);
+    const map = mapRef.current!;
+    map.getContainer().classList.toggle('custom-base',!!custom);
+    map.getContainer().classList.toggle('satellite-base',base === 'satellite' && !!source?.available);
+    map.fire('basemapchange');
+    if (base !== 'satellite' || !source?.available) return;
+    setTileError(false);
+    const layer = satellite(source).on('tileerror',()=>setTileError(true)).addTo(map);
+    return () => {layer.off('tileerror'); layer.remove();};
+  }, [base,source,custom]);
+
+  useEffect(() => {
+    const map = mapRef.current!;
+    const configure = () => {if (map.getContainer().classList.contains('custom-base')) setBase('terrain');};
+    window.addEventListener('planet-change',configure);
+    return () => window.removeEventListener('planet-change',configure);
+  }, []);
 
   useEffect(() => {
     const map = mapRef.current!;
@@ -249,11 +317,18 @@ export function AtlasMap(props: Props) {
         groupRef.current = groups;
         redrawLabels.current();
         for (const group of groups) {
-          const below = map.latLngToContainerPoint(center(group)).y < 64;
+          const below = belowPin(map.latLngToContainerPoint(center(group)),map.getSize());
           const marker = L.marker(center(group), {icon: markerIcon(group, groups.length <= 24, below),
             title: group.count > 1 ? num(group.count) + ' تصویر' : group.name,
             riseOnHover: true, alt: group.name,
           }).addTo(markers);
+          if (group.count === 1) {
+            const node = marker.getElement()!;
+            node.dataset.photo = String(group.id);
+            node.classList.toggle('linked', group.id === callbacks.current.highlighted);
+            marker.on('mouseover focus', () => callbacks.current.onHighlight(group.id));
+            marker.on('mouseout blur', () => callbacks.current.onHighlight());
+          }
           marker.on('click', () => {
             if (group.count === 1) return callbacks.current.onOpen(group.id);
             if ((group.min_lon === group.max_lon && group.min_lat === group.max_lat) || map.getZoom() >= 15) {
@@ -274,10 +349,16 @@ export function AtlasMap(props: Props) {
   }, [props.query]);
 
   useEffect(() => {
+    element.current!.querySelectorAll<HTMLElement>('.geo-marker[data-photo]').forEach(node => {
+      node.classList.toggle('linked', node.dataset.photo === String(props.highlighted));
+    });
+  }, [props.highlighted]);
+
+  useEffect(() => {
     if (props.project) {
       const map = mapRef.current!;
       const layer = L.geoJSON(props.project, {interactive:false, style:{color:'#41e4be', weight:2, fillOpacity:.12}}).addTo(map);
-      map.fitBounds(layer.getBounds(), {padding:[48,48], maxZoom:16, animate:false});
+      map.fitBounds(layer.getBounds(), {padding:[48,48], maxZoom:22, animate:false});
       return () => {layer.remove();};
     }
     if (!props.bbox) return;
@@ -338,15 +419,18 @@ export function AtlasMap(props: Props) {
   }, [draw]);
 
   return <section className={'atlas ' + base + (draw || props.picking ? ' drawing' : '')} aria-label="نقشه پوشش تصاویر">
-    <div className="map" ref={element}/>
-    <div className="map-tools">
+    <div className="map" ref={element} role="region" aria-label="نقشهٔ تعاملی" dir="ltr"/>
+    <div className="map-tools" aria-label="کنترل نقشه">
       <div className="map-block">
-        <button title="بزرگ‌نمایی" onClick={() => mapRef.current!.zoomIn()}><Plus/></button>
-        <button title="کوچک‌نمایی" onClick={() => mapRef.current!.zoomOut()}><Minus/></button>
+        <button title="بزرگ‌نمایی" disabled={zoom >= 22} onClick={() => motion.current?.zoom(1)}><Plus/></button>
+        <button title="کوچک‌نمایی" disabled={zoom <= (mapRef.current?.getMinZoom() ?? 0)}
+          onClick={() => motion.current?.zoom(-1)}><Minus/></button>
       </div>
       <div className="map-block">
-        <button title="نمای جهان" onClick={() => resetMap(mapRef.current!)}><Crosshair/></button>
-        <button disabled={props.picking} className={draw ? 'chosen' : ''} title="جست‌وجو در محدوده" onClick={() => setDraw(!draw)}><Scan/></button>
+        <button title="نمای جهان" onClick={() => resetMap(mapRef.current!)}><Globe2/></button>
+        {custom && <button title="نمای کامل تصویر محلی" onClick={()=>showSource(source)}><LocateFixed/></button>}
+        <button disabled={props.picking} aria-pressed={draw} className={draw ? 'chosen' : ''}
+          title="جست‌وجو در محدوده" onClick={() => setDraw(!draw)}><Scan/></button>
       </div>
       <div className="map-block">
         <button title={props.expanded ? 'بازگشت به تصاویر' : 'تمام‌صفحه'} onClick={props.onExpand}>
@@ -354,28 +438,53 @@ export function AtlasMap(props: Props) {
         </button>
       </div>
     </div>
-    <Shapes categories={props.categories} map={mapRef} useArea={props.onProject} picking={props.picking}/>
-    <div className="layer-switcher" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setLayers(false); }}>
-      <button title="نقشه‌های آفلاین" onClick={() => setLayers(!layers)}><Layers size={17}/>{detail ? "نقشهٔ محلی" : bases[base]}<ChevronDown size={14}/></button>
+    <div className="map-sources">
+      <div className="layer-switcher" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setLayers(false); }}
+        onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();setLayers(false);}}}>
+        <button title="نقشه‌های آفلاین" aria-expanded={layers} onClick={() => setLayers(!layers)}>
+          <BaseIcon size={17}/>{showingStreets ? "نقشهٔ محلی" : custom ? 'تصویر محلی' : bases[base]}<ChevronDown size={14}/>
+        </button>
+        {layers && <div className="menu">
+          <small>نقشهٔ پایه</small>
+          {(Object.keys(bases) as Base[]).map(key => {
+            const Icon = baseIcons[key];
+            return <button key={key} aria-pressed={key === base} onClick={() => {
+              if (key === 'satellite' && source?.available && source.custom) showSource(source);
+              else setBase(key);
+              setLayers(false);
+            }}><Icon size={16}/>{key === 'satellite' && source?.custom ? 'تصویر محلی' : bases[key]}
+              {key === base && <Check size={16}/>}</button>;
+          })}
+          <button onClick={()=>{setLayers(false);setEditBase(true);}}><ImagePlus size={16}/> انتخاب فایل نقشه</button>
+          <small>نقشه‌های شهری</small>
+          {packs.map(pack=><button key={pack.id} onClick={()=>{
+            if (custom) setBase('terrain');
+            mapRef.current!.fitBounds(extent(pack),{padding:[30,30],maxZoom:13,animate:false});
+            setLayers(false);
+          }}><MapPinned size={14}/> گسترهٔ {pack.title}</button>)}
+          <button onClick={()=>{
+            if (custom) setBase('terrain');
+            mapRef.current!.setView([33.32,44.40],12);
+            setLayers(false);
+          }}><MapPinned size={14}/> خیابان‌های بغداد</button>
+        </div>}
+      </div>
+      <Shapes categories={props.categories} map={mapRef} useArea={props.onProject} picking={props.picking}/>
       <button className={'planet-button'+(planet?' enabled':'')} title="تنظیم نقشهٔ جهان" onClick={()=>{
         setLayers(false);setConfigure(true);
-      }}><Globe2 size={16}/><span>جزئیات جهان</span>{problem?'خطای فایل':planet?(planet.full?'فعال':'پوشش محدود'):'غیرفعال'}</button>
-      {layers && <div className="menu">
-        {packs.map(pack=><button key={pack.id} onClick={()=>{
-          mapRef.current!.fitBounds(extent(pack),{padding:[30,30],maxZoom:13,animate:false});setLayers(false);
-        }}><MapPinned size={14}/> گسترهٔ {pack.title}</button>)}
-        <button onClick={()=>{mapRef.current!.setView([33.32,44.40],12);setLayers(false);}}>خیابان‌های بغداد</button>
-        <small>نمای دور جهان</small>
-        {(Object.keys(bases) as Base[]).map(key =>
-        <button key={key} onClick={() => {setBase(key); setLayers(false);}}>{bases[key]}{key === base && <Check size={16}/>}</button>)}</div>}
+      }}><Layers size={16}/><span>جزئیات جهان</span><small>{problem?'خطای فایل':planet?(planet.full?'فعال':'پوشش محدود'):'غیرفعال'}</small></button>
     </div>
+    {editBase && <BasemapDialog current={source} windows={props.windows} close={()=>setEditBase(false)} apply={showSource}/>}
+    {base === 'satellite' && (source?.error || tileError) &&
+      <button className="source-warning" onClick={()=>setEditBase(true)}>تصویر پایه در دسترس نیست • بررسی منبع</button>}
     {configure && <PlanetDialog current={planet} problem={problem} windows={props.windows} close={()=>setConfigure(false)}/>}
     {draw && <div className="draw-message">روی نقشه بکشید تا محدوده انتخاب شود <button onClick={() => setDraw(false)}><X size={15}/></button></div>}
     {props.picking && <div className="draw-message">{props.timePick?'برای ماشین زمان یک نقطه روی نقشه بزنید':'موقعیت تصویر را روی نقشه انتخاب کنید'} <button onClick={() => props.onPick()}><X size={15}/></button></div>}
-    <span ref={coords} dir="ltr" className="coordinates"/>
-    {detail ? <>
-      <span className="street-status" role="status">{detail}</span>
-      <span className="street-credit" dir="ltr">{planet ? "Protomaps · " : ""}© OpenStreetMap contributors · ODbL · openstreetmap.org/copyright</span>
-    </> : <span className="attribution" dir="ltr">Natural Earth{base === 'satellite' ? ' · NASA' : ''}</span>}
+    <div className="map-position" dir="ltr"><Crosshair size={14}/><span ref={coords} className="coordinates"/>
+      <b aria-label={'سطح بزرگ‌نمایی '+num(zoom)}>Z {zoom.toFixed(1)}</b>
+    </div>
+    {detail && <span className="street-status" role="status">{detail}</span>}
+    {showingStreets ? <span className="street-credit" dir="ltr">{planet ? "Protomaps · " : ""}© OpenStreetMap contributors · ODbL · openstreetmap.org/copyright</span>
+      : <span className="attribution" dir="ltr">Natural Earth{base === 'satellite' && source?.available && source.attribution && ' · '+source.attribution}</span>}
   </section>;
 }

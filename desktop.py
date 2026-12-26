@@ -15,7 +15,9 @@ def main():
         if (libs / "PySide6").is_dir():
             _dll_handles = [os.add_dll_directory(str(libs / name)) for name in ("PySide6", "shiboken6")]
             os.environ["QT_PLUGIN_PATH"] = str(libs / "PySide6" / "plugins")
-        sys.stdout = sys.stderr = (directory / "desktop.log").open("w", encoding="utf-8", buffering=1)
+        from bank.safety import local_output
+        log = local_output(directory / "desktop.log")
+        sys.stdout = sys.stderr = log.open("w", encoding="utf-8", buffering=1)
     try:
         from bank.desktop import run
 

@@ -1,4 +1,4 @@
-"""Open a populated catalog with all raster access disabled. No source data."""
+"""Open a populated catalog without opening catalog rasters. No source data."""
 
 import os
 from pathlib import Path
@@ -9,7 +9,9 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import rasterio
 from PySide6.QtWidgets import QApplication
+from desktop_smoke import assert_only_basemap
 from bank.desktop import Window, style, catalog
 
 
@@ -28,7 +30,7 @@ if __name__ == "__main__":
                 INSERT INTO images (root_id, path, name, lon, lat, west, south, east, north, favorite)
                 SELECT 1, i||'.tif', i||'.tif', x,y,x-.01,y-.01,x+.01,y+.01,i%2 FROM coords;
             """)
-        with patch("rasterio.open", side_effect=AssertionError("unexpected TIFF access")) as reader:
+        with patch("rasterio.open", wraps=rasterio.open) as reader:
             t = time.monotonic()
             w = Window(path)
             w.show()
@@ -48,5 +50,5 @@ if __name__ == "__main__":
                 assert time.monotonic() - t < 20
             assert len(w.items) == 8 and all(i["favorite"] for i in w.items)
             w.close()
-            reader.assert_not_called()
-            print("PASS last favorites page, no TIFF access")
+            assert_only_basemap(reader)
+            print("PASS last favorites page, no catalog TIFF access")

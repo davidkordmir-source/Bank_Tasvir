@@ -2,7 +2,6 @@
 
 import math
 from contextlib import contextmanager
-from pathlib import Path
 
 import numpy as np
 import rasterio
@@ -10,22 +9,19 @@ from rasterio.enums import ColorInterp, Resampling
 from rasterio.windows import Window
 from rasterio.warp import transform
 
-from .coverage import explicit_mask, mask_block_bytes
-from .geo import FILE_CHANGED, OPTIONS, display_bands
+from .coverage import explicit_mask
+from .geo import FILE_CHANGED, display_bands
+from .safety import open_tiff, regular_file
 
 TILE = 256
 
 
 @contextmanager
 def source(path, stamp=None):
-    path = Path(path)
+    path = regular_file(path, allow_share=True)
     if stamp and path.stat().st_mtime_ns != stamp:
         raise ValueError(FILE_CHANGED)
-    options = {**OPTIONS, "GDAL_DISABLE_READDIR_ON_OPEN": "TRUE"}
-    with rasterio.Env(**options), rasterio.open(path, driver="GTiff", GEOREF_SOURCES="INTERNAL") as ds:
-        size = sum(h * w * np.dtype(t).itemsize for (h, w), t in zip(ds.block_shapes, ds.dtypes))
-        if size + mask_block_bytes(ds) > 64 * 1024**2:
-            raise ValueError("حجم یک بلوک از حد امن ۶۴ مگابایت بیشتر است.")
+    with open_tiff(path, sidecars=True) as ds:
         yield ds
 
 

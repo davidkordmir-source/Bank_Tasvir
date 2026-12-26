@@ -3,6 +3,7 @@ import io
 import json
 import mimetypes
 import os
+import re
 import sqlite3
 import secrets
 import subprocess
@@ -17,6 +18,8 @@ import shapely
 from rasterio.errors import RasterioError
 
 from . import analysis, catalog, coverage, districts, observations, planet, shapes
+from .basemap import Basemap, FORMATS
+from .safety import regular_file, TIFF_EXTENSIONS
 from .change_jobs import ChangeJobs
 from .compare import compare
 from .geo import DATA, Atlas, Previews
@@ -93,6 +96,8 @@ class LocalServer(ThreadingHTTPServer):
     request_queue_size = 64
 
     def __init__(self, directory, port):
+        self.slots = threading.BoundedSemaphore(32)
+        self.map_config = threading.BoundedSemaphore(1)
         self.database = directory / "catalog.sqlite"
         self.atlas = Atlas()
         catalog.initialize(self.database, self.atlas)
@@ -105,11 +110,29 @@ class LocalServer(ThreadingHTTPServer):
         self.changes = ChangeJobs()
         self.shape_worker = threading.BoundedSemaphore(1)
         self.planet = planet.Planet(directory)
+        self.basemap = Basemap(directory)
         self.streets = Streets(directory)
         self.tiles = ZipFile(DATA / "atlas.zip")
         self.scanner = Scanner(self.database, self.atlas)
         super().__init__(("127.0.0.1", port), Handler)
         self.scanner.watch()
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            request.settimeout(15)
+            super().process_request(request, client_address)
+        except Exception:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
 
     def server_close(self):
         self.scanner.close()
@@ -120,6 +143,9 @@ class LocalServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    server_version = "BankTasvir"
+    sys_version = ""
+
     def log_message(self, *args):
         pass
 
@@ -130,13 +156,23 @@ class Handler(BaseHTTPRequestHandler):
         if compressed:
             self.send_header("Content-Encoding", "gzip")
         self.send_header("Cache-Control", "private, max-age=86400" if cache else "no-store")
-        self.send_header("X-DNS-Prefetch-Control", "off")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; "
-                         "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
         self.end_headers()
         self.wfile.write(body)
+
+    def end_headers(self):
+        # Apply the same browser boundary to exports, tiles and errors as to the UI.
+        self.send_header("X-DNS-Prefetch-Control", "off")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Permissions-Policy", "geolocation=(), camera=(), microphone=()")
+        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; "
+                         "style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; "
+                         "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+                         "object-src 'none'; form-action 'none'")
+        super().end_headers()
 
     def json(self, data, status=200):
         self.send(json.dumps(data, ensure_ascii=False, allow_nan=False).encode(), "application/json", status)
@@ -144,23 +180,32 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             self.dispatch()
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
             return
-        except (ValueError, KeyError, TypeError, OverflowError, RecursionError, shapely.errors.GEOSException) as exc:
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError, RecursionError, shapely.errors.GEOSException) as exc:
             self.json({"error": str(exc)}, 400)
-        except (OSError, sqlite3.Error, RasterioError) as exc:
-            self.json({"error": str(exc)}, 500)
+        except (OSError, sqlite3.Error, RasterioError):
+            self.json({"error": "خواندن داده‌ها ممکن نشد. دسترسی به فایل را بررسی کنید."}, 500)
 
     do_POST = do_GET
 
     def dispatch(self):
-        parsed = urlsplit(self.path)
-        path, params = parsed.path, dict(parse_qsl(parsed.query))
+        host = self.headers.get("Host")
         port = self.server.server_port
-        if self.headers.get("Host") not in {f"127.0.0.1:{port}", f"localhost:{port}"}:
+        if (len(self.headers.get_all("Host", [])) != 1 or host not in {f"127.0.0.1:{port}", f"localhost:{port}"}
+                or any(origin != "http://" + host for origin in self.headers.get_all("Origin", []))
+                or self.headers.get("Sec-Fetch-Site", "none") not in {"same-origin", "none"}
+                or self.headers.get("Transfer-Encoding") is not None):
             return self.send_error(403)
+        if not self.path.startswith("/") or len(self.path) > 16384 or "\\" in self.path:
+            return self.send_error(400)
+        parsed = urlsplit(self.path)
+        path, params = parsed.path, dict(parse_qsl(parsed.query, max_num_fields=64))
         if self.command == "POST":
-            length = int(self.headers.get("Content-Length", 0))
+            if (len(self.headers.get_all("Content-Length", [])) != 1
+                    or ("Origin" in self.headers and self.headers.get_content_type() != "application/json")):
+                return self.send_error(400)
+            length = int(self.headers["Content-Length"])
             limit = 2**20 if path == "/api/project" else 65536
             if self.headers.get("X-Bank-Tasvir") != "1":
                 return self.send_error(403)
@@ -189,6 +234,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("درخواست نامعتبر است.")
             return self.json(self.modify(path, body))
 
+        if path == "/api/basemap":
+            return self.json(self.server.basemap.info())
+        if path.startswith("/basemap/"):
+            tile = re.fullmatch(r"/basemap/([0-9a-f]{24})/(\d{1,2})/(\d{1,8})/(\d{1,8})\.png", path)
+            if not tile:
+                return self.send_error(404)
+            key, z, x, y = tile.groups()
+            return self.send(self.server.basemap.tile(key, int(z), int(x), int(y)), "image/png", cache=True)
         if path.startswith("/planet/"):
             _,_,key,z,x,y = path.split("/")
             tile = self.server.planet.tile(key,int(z),int(x),int(y))
@@ -249,13 +302,17 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/favicon.ico":
             return self.send(b"", "image/x-icon", status=204, cache=True)
-        if path.removeprefix("/data/") in ASSETS:
-            file = DATA / path.split("/")[-1]
+        if path.startswith("/data/") and path[6:] in ASSETS:
+            file = DATA / path[6:]
+        elif path in {"/", "/index.html"}:
+            file = WEB / "index.html"
+        elif re.fullmatch(r"/assets/[a-zA-Z0-9_-]+\.(js|css|woff2?|svg|png|webp|jpg)", path):
+            file = WEB / path[1:]
         else:
-            file = (WEB / (path.lstrip("/") or "index.html")).resolve()
-            if not file.is_relative_to(WEB.resolve()):
-                return self.send_error(403)
-        if not file.is_file():
+            return self.send_error(404)
+        try:
+            file = regular_file(file)
+        except (ValueError, OSError):
             return self.send_error(404)
         mime = {".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2"}.get(file.suffix)
         self.send(file.read_bytes(), mime or mimetypes.guess_type(file)[0] or "application/octet-stream",
@@ -340,6 +397,16 @@ class Handler(BaseHTTPRequestHandler):
             return jobs.start(token,rows,body)
         if path in {"/api/coverage", "/api/coverage/cancel", "/api/history", "/api/scene", "/api/changes", "/api/plan"}:
             return self.measure(body,path)
+        if path == "/api/basemap":
+            if not self.server.map_config.acquire(blocking=False):
+                raise ValueError("تغییر نقشه در حال انجام است.")
+            try:
+                return self.server.basemap.select(body["path"], body.get("bounds"))
+            finally:
+                self.server.map_config.release()
+        if path == "/api/basemap/choose":
+            masks = ";".join("*" + suffix for suffix in sorted(FORMATS))
+            return {"path": planet.choose("Offline maps\0" + masks + "\0\0")}
         if path == "/api/planet":
             return self.server.planet.select(body["path"])
         if path == "/api/planet/choose":
@@ -379,8 +446,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/location":
                 catalog.set_location(db, self.server.atlas, image_id, float(body["lon"]), float(body["lat"]))
             elif path == "/api/reveal" and os.name == "nt" and row["root_id"]:
-                if not Path(row["path"]).is_file():
-                    raise ValueError("فایل اصلی در دسترس نیست.")
+                regular_file(row["path"], allow_share=True, suffixes=TIFF_EXTENSIONS)
                 subprocess.Popen([str(Path(os.environ["SystemRoot"]) / "explorer.exe"), "/select,", row["path"]])
             else:
                 raise ValueError("عملیات نامعتبر است.")

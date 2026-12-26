@@ -3,7 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, BoundedSemaphore
 
-from PySide6.QtCore import QObject, Signal, Slot
+from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QMessageBox
 
@@ -30,7 +30,11 @@ def image(data):
 
 
 def warn(parent, error):
-    QMessageBox.warning(parent, "بانک تصویر", str(error))
+    dialog = QMessageBox(QMessageBox.Warning, "بانک تصویر", "", parent=parent)
+    dialog.setTextFormat(Qt.PlainText)
+    dialog.setText(str(error))
+    dialog.exec()
+    dialog.deleteLater()
 
 
 class Worker(QObject):

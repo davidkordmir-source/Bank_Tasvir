@@ -66,7 +66,8 @@ def check(browser,root,args):
         button=page.locator(".planet-button")
         expect(button).to_contain_text("غیرفعال")
         button.click()
-        expect(page.locator(".planet-download a")).to_have_attribute("href","https://maps.protomaps.com/builds")
+        expect(page.locator("dialog a[href^='http']")).to_have_count(0)
+        expect(page.locator("#planet-file")).to_be_visible()
         if args.capture:
             page.screenshot(path=args.capture/"choose.png")
         page.locator("#planet-file").fill(str(root/"missing.pmtiles"))
@@ -95,6 +96,7 @@ def check(browser,root,args):
             if args.capture:
                 page.locator(".atlas").screenshot(path=args.capture/(city+".png"))
         assert not reads
+        page.unroute_all(behavior="wait")
     with launch(browser,db) as (page,reads):
         offline(page)
         expect(page.locator(".planet-button")).to_contain_text("پوشش محدود")
@@ -122,6 +124,7 @@ def check(browser,root,args):
         expect(page.locator(".street-status")).to_contain_text("بغداد")
         expect(page.locator(".planet-button")).to_contain_text("غیرفعال")
         assert not reads
+        page.unroute_all(behavior="wait")
     assert source.stat().st_mtime_ns==before.st_mtime_ns and source.stat().st_size==before.st_size
 
 

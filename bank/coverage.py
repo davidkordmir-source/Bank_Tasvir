@@ -1,9 +1,7 @@
 """On-demand spherical area estimate using bounded native-resolution TIFF reads."""
 import math
-from pathlib import Path
 
 import numpy as np
-import rasterio
 import shapely as shp
 from rasterio.enums import ColorInterp, MaskFlags
 from rasterio.errors import RasterioError
@@ -11,7 +9,8 @@ from rasterio.warp import transform
 from rasterio.windows import Window
 
 from . import analysis
-from .geo import FILE_CHANGED, OPTIONS, display_bands
+from .safety import open_tiff, regular_file
+from .geo import FILE_CHANGED, display_bands
 
 MAX_SAMPLES = 65536
 MAX_WINDOWS = 1024
@@ -76,15 +75,7 @@ def subwindows(coords, block):
 
 def mask_block_bytes(ds):
     """GDAL reads external masks as separate rasters with their own block layout."""
-    sidecars = [name for name in ds.files if name.lower().endswith(".msk")]
-    if not sidecars:
-        if Path(ds.name + ".msk").exists():
-            raise ValueError(UNAVAILABLE)
-        return 0
-    with rasterio.Env(**OPTIONS), rasterio.open(sidecars[0], driver="GTiff") as mask:
-        if mask.shape != ds.shape or mask.count > ds.count:
-            raise ValueError(UNAVAILABLE)
-        return sum(h*w*np.dtype(dtype).itemsize for (h,w), dtype in zip(mask.block_shapes, mask.dtypes))
+    return ds.bank_mask_bytes
 
 
 def plan(ds, overlap, indexes, cancel):
@@ -162,7 +153,6 @@ def estimate(row, region, cancel=None):
     overlap = analysis.polygonal(analysis.footprint(row).intersection(region))
     if not overlap.area:
         raise ValueError("تصویر با محدوده اشتراک سطحی ندارد.")
-    path = Path(row["path"])
 
     def verify():
         info = path.stat()
@@ -171,10 +161,10 @@ def estimate(row, region, cancel=None):
 
     check_cancelled(cancel)
     try:
+        path = regular_file(row["path"], allow_share=True)
         verify()
         # Probe the standard .msk sidecar by name without enumerating the directory.
-        options = {**OPTIONS, "GDAL_DISABLE_READDIR_ON_OPEN": "TRUE"}
-        with rasterio.Env(**options), rasterio.open(path, driver="GTiff", GEOREF_SOURCES="INTERNAL") as ds:
+        with open_tiff(path, sidecars=True) as ds:
             if not ds.crs or ds.transform.is_identity or not ds.transform.determinant:
                 raise ValueError("مرجع مکانی معتبر در فایل یافت نشد.")
             bands = display_bands(ds)

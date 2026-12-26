@@ -6,3 +6,7 @@ bank/web/
 build/
 *.sqlite*
 .cache/
+
+# Optional high-resolution offline NASA pyramid (distributed with the release)
+bank/data/satellite.tif
+bank/data/satellite.tif.???

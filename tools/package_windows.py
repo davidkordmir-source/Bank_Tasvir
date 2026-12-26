@@ -1,5 +1,6 @@
 """Build a self-contained x64 Windows distribution after building the web UI."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -57,7 +58,7 @@ def qt_file(name):
     )
 
 
-def bundle(output, runtime, wheels):
+def bundle(output, runtime, wheels, split_map=False):
     def write(name, data):
         output.writestr("BankTasvir/" + name, data)
 
@@ -84,7 +85,17 @@ def bundle(output, runtime, wheels):
                     write("runtime/Lib/site-packages/" + name, package.read(name))
     for folder in ("bank/data", "bank/web"):
         for path in sorted((ROOT / folder).rglob("*")):
-            if path.is_file() and path.name != "shadedrelief.jpg":
+            if path.is_symlink() or path.name.startswith("satellite.tif."):
+                raise ValueError(f"Unexpected build input: {path.name}")
+            if path.name == "satellite.tif" and split_map:
+                with path.open("rb") as source:
+                    number = 0
+                    while chunk := source.read(64 * 1024**2):
+                        number += 1
+                        write(f"bank/data/satellite.tif.{number:03d}", chunk)
+                if not 2 <= number <= 16:
+                    raise ValueError("Unexpected size for the bundled NASA layer")
+            elif path.is_file() and path.name != "shadedrelief.jpg":
                 write(path.relative_to(ROOT).as_posix(), path.read_bytes())
     for path in sorted((ROOT / "bank").glob("*.py")):
         write("bank/" + path.name, path.read_bytes())
@@ -110,6 +121,12 @@ def bundle(output, runtime, wheels):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--split-map", action="store_true",
+                        help="Package the NASA GeoTIFF as 64 MiB volumes for GitHub download archives")
+    args = parser.parse_args()
+    if args.split_map and not (ROOT / "bank/data/satellite.tif").is_file():
+        sys.exit("Build satellite.tif before packaging the complete distribution.")
     if not (ROOT / "bank/web/index.html").exists():
         sys.exit("Run npm ci and npm run build first.")
     OUT.mkdir(exist_ok=True)
@@ -159,7 +176,7 @@ def main():
             check=True,
         )
         with ZipFile(staging / target.name, "w", compression=ZIP_DEFLATED) as output:
-            bundle(output, runtime, staging)
+            bundle(output, runtime, staging, args.split_map)
         with ZipFile(staging / target.name) as archive:
             if bad := archive.testzip():
                 raise ValueError("Invalid archive entry: " + bad)

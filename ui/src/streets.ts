@@ -156,7 +156,7 @@ function paint(ctx:Context,frame:View,pack:Pack,tiles:Feature[][]) {
 
 // Draw at the actual fractional zoom and display density. Tile coordinates and
 // the AOI, archive and Shapefile layers all use Leaflet's EPSG:4326 projection.
-export function addStreets(map:L.Map, ready:(maps:Pack[],world:Planet | undefined,warning:string)=>void, status:(text:string)=>void) {
+export function addStreets(map:L.Map, ready:(maps:Pack[],world:Planet | undefined,warning:string)=>void, status:(text:string,showingStreets:boolean)=>void) {
   const pane=map.createPane('streets');
   pane.style.zIndex='370';
   pane.style.pointerEvents='none';
@@ -186,10 +186,10 @@ export function addStreets(map:L.Map, ready:(maps:Pack[],world:Planet | undefine
   async function redraw() {
     pending?.abort();
     const zoom=map.getZoom();
-    const near=zoom>=NEAR;
+    const near=zoom>=NEAR && !map.getContainer().classList.contains('custom-base');
     map.getContainer().classList.toggle('near',near);
     canvas.hidden=!near;
-    if(!near){status('');last=undefined;return;}
+    if(!near){status('',false);last=undefined;return;}
     const request=pending=new AbortController();
     const {x:width,y:height}=map.getSize();
     if(!width || !height) return;
@@ -212,7 +212,7 @@ export function addStreets(map:L.Map, ready:(maps:Pack[],world:Planet | undefine
     last=map.containerPointToLatLng([0,0]);lastZoom=zoom;
     L.DomUtil.setPosition(canvas,map.containerPointToLayerPoint([0,0]));
     ctx.scale(ratio,ratio);
-    grid(ctx,frame);
+    if (!map.getContainer().classList.contains('satellite-base')) grid(ctx,frame);
     const visible:string[]=[];
     delete canvas.dataset.roads;
     delete canvas.dataset.buildings;
@@ -229,7 +229,7 @@ export function addStreets(map:L.Map, ready:(maps:Pack[],world:Planet | undefine
     } catch {failure=true;}
     canvas.dataset.zoom=String(zoom);
     status(failure ? 'خطای خواندن نقشه • فایل را دوباره بررسی کنید' : visible.length ? 'خیابان‌ها · '+visible.join('، ')
-      : broken ? 'بستهٔ نقشه خوانده نشد' : 'جزئیات محلی این کادر موجود نیست');
+      : broken ? 'بستهٔ نقشه خوانده نشد' : 'جزئیات محلی این کادر موجود نیست', visible.length>0);
   }
   function animate(e:L.ZoomAnimEvent) {
     if (!last) return;
@@ -237,7 +237,11 @@ export function addStreets(map:L.Map, ready:(maps:Pack[],world:Planet | undefine
       .add(map.containerPointToLayerPoint([0,0]));
     L.DomUtil.setTransform(canvas,offset,map.getZoomScale(e.zoom,lastZoom));
   }
-  map.on('moveend resize',redraw);
+  function followZoom() {
+    if (last) L.DomUtil.setTransform(canvas,map.latLngToLayerPoint(last),map.getZoomScale(map.getZoom(),lastZoom));
+  }
+  map.on('moveend resize basemapchange',redraw);
+  map.on('zoom',followZoom);
   map.on('zoomanim',animate);
   void redraw();
   let generation=0;
@@ -254,7 +258,8 @@ export function addStreets(map:L.Map, ready:(maps:Pack[],world:Planet | undefine
   configure();
   window.addEventListener('planet-change',configure);
   return ()=>{
-    closed=true;pending?.abort();map.off('moveend resize',redraw);map.off('zoomanim',animate);
+    closed=true;pending?.abort();map.off('moveend resize basemapchange',redraw);map.off('zoomanim',animate);
+    map.off('zoom',followZoom);
     window.removeEventListener('planet-change',configure);canvas.remove();
   };
 }
