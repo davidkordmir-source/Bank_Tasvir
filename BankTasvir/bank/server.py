@@ -1,0 +1,421 @@
+import csv
+import io
+import json
+import mimetypes
+import os
+import sqlite3
+import secrets
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from zipfile import ZipFile
+from urllib.parse import parse_qsl, urlsplit
+
+import shapely
+from rasterio.errors import RasterioError
+
+from . import analysis, catalog, coverage, districts, observations, planet, shapes
+from .change_jobs import ChangeJobs
+from .compare import compare
+from .geo import DATA, Atlas, Previews
+from .scan import Scanner
+from .streets import Streets
+
+WEB = Path(__file__).parent / "web"
+ASSETS = {"map.json", "bmng.jpg", "examples.png"}
+EXPORT_FIELDS = ["name", "path", "country", "region", "lon", "lat", "west", "south", "east",
+              "north", "crs", "resolution", "width", "height", "bands", "size", "date",
+              "favorite", "manual", "error"]
+
+
+def geometry(row):
+    if row["lon"] is None:
+        return None
+    if row["manual"]:
+        return {"type": "Point", "coordinates": [row["lon"], row["lat"]]}
+    w, s, e, n = row["west"], row["south"], row["east"], row["north"]
+
+    def polygon(left, right):
+        return [[[left, s], [right, s], [right, n], [left, n], [left, s]]]
+
+    if w > e:
+        return {"type": "MultiPolygon", "coordinates": [polygon(w, 180), polygon(-180, e)]}
+    return {"type": "Polygon", "coordinates": polygon(w, e)}
+
+
+def choose_directory():
+    if os.name != "nt":
+        raise ValueError("در این سیستم مسیر کامل پوشه را وارد کنید.")
+    # Use the Windows shell rather than sending files through a browser upload.
+    import ctypes as ct
+    from ctypes import wintypes as wt
+
+    class BrowseInfo(ct.Structure):
+        _fields_ = [
+            ("owner", wt.HWND), ("root", ct.c_void_p), ("display", wt.LPWSTR),
+            ("title", wt.LPCWSTR), ("flags", wt.UINT), ("callback", ct.c_void_p),
+            ("param", wt.LPARAM), ("image", ct.c_int),
+        ]
+
+    shell = ct.windll.shell32
+    shell.SHBrowseForFolderW.restype = ct.c_void_p
+    shell.SHGetPathFromIDListW.argtypes = [ct.c_void_p, wt.LPWSTR]
+    ole = ct.windll.ole32
+    ole.CoTaskMemFree.argtypes = [ct.c_void_p]
+    ole.OleInitialize(None)
+    try:
+        display = ct.create_unicode_buffer(260)
+        info = BrowseInfo(None, None, ct.cast(display, wt.LPWSTR), "پوشه تصاویر را انتخاب کنید", 0x51)
+        item = shell.SHBrowseForFolderW(ct.byref(info))
+        if not item:
+            return ""
+        try:
+            path = ct.create_unicode_buffer(260)
+            if not shell.SHGetPathFromIDListW(item, path):
+                raise ValueError("مسیر کامل را به‌صورت دستی وارد کنید.")
+            return path.value
+        finally:
+            ole.CoTaskMemFree(item)
+    finally:
+        ole.OleUninitialize()
+
+
+def get_image(db, image_id):
+    row = db.execute("SELECT * FROM images WHERE id=? AND absent=0", (image_id,)).fetchone()
+    if not row:
+        raise ValueError("تصویر در فهرست یافت نشد.")
+    return dict(row)
+
+
+class LocalServer(ThreadingHTTPServer):
+    request_queue_size = 64
+
+    def __init__(self, directory, port):
+        self.database = directory / "catalog.sqlite"
+        self.atlas = Atlas()
+        catalog.initialize(self.database, self.atlas)
+        self.previews = Previews(directory)
+        self.projects = {}
+        self.layers = {}
+        self.project_lock = threading.Lock()
+        self.coverage_lock = threading.Lock()
+        self.coverage_jobs = {}
+        self.changes = ChangeJobs()
+        self.shape_worker = threading.BoundedSemaphore(1)
+        self.planet = planet.Planet(directory)
+        self.streets = Streets(directory)
+        self.tiles = ZipFile(DATA / "atlas.zip")
+        self.scanner = Scanner(self.database, self.atlas)
+        super().__init__(("127.0.0.1", port), Handler)
+        self.scanner.watch()
+
+    def server_close(self):
+        self.scanner.close()
+        self.changes.close()
+        self.streets.close()
+        self.tiles.close()
+        super().server_close()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send(self, body, mime, status=200, cache=False, compressed=False):
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(body)))
+        if compressed:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Cache-Control", "private, max-age=86400" if cache else "no-store")
+        self.send_header("X-DNS-Prefetch-Control", "off")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; "
+                         "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def json(self, data, status=200):
+        self.send(json.dumps(data, ensure_ascii=False, allow_nan=False).encode(), "application/json", status)
+
+    def do_GET(self):
+        try:
+            self.dispatch()
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except (ValueError, KeyError, TypeError, OverflowError, RecursionError, shapely.errors.GEOSException) as exc:
+            self.json({"error": str(exc)}, 400)
+        except (OSError, sqlite3.Error, RasterioError) as exc:
+            self.json({"error": str(exc)}, 500)
+
+    do_POST = do_GET
+
+    def dispatch(self):
+        parsed = urlsplit(self.path)
+        path, params = parsed.path, dict(parse_qsl(parsed.query))
+        port = self.server.server_port
+        if self.headers.get("Host") not in {f"127.0.0.1:{port}", f"localhost:{port}"}:
+            return self.send_error(403)
+        if self.command == "POST":
+            length = int(self.headers.get("Content-Length", 0))
+            limit = 2**20 if path == "/api/project" else 65536
+            if self.headers.get("X-Bank-Tasvir") != "1":
+                return self.send_error(403)
+            if path == "/api/shape":
+                if not 1 <= length <= 12 * 1024**2:
+                    return self.json({"error": "حجم ورودی بیش از حد مجاز است."}, 413)
+                if not self.server.shape_worker.acquire(blocking=False):
+                    return self.json({"error": "خواندن لایهٔ دیگری در حال انجام است."}, 429)
+                try:
+                    collected = []
+                    layer, polygon = shapes.read_layer(json.loads(self.rfile.read(length)), collected)
+                    if polygon is not None:
+                        layer["key"] = self.save_project(polygon)
+                        with self.server.project_lock:
+                            layers = self.server.layers
+                            if len(layers) >= 6:
+                                layers.pop(next(iter(layers)))
+                            layers[layer["key"]] = collected[0]
+                    return self.json(layer)
+                finally:
+                    self.server.shape_worker.release()
+            if not 1 <= length <= limit:
+                return self.send_error(403)
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError("درخواست نامعتبر است.")
+            return self.json(self.modify(path, body))
+
+        if path.startswith("/planet/"):
+            _,_,key,z,x,y = path.split("/")
+            tile = self.server.planet.tile(key,int(z),int(x),int(y))
+            if tile is None:
+                return self.send(b"","application/octet-stream",204)
+            return self.send(tile,"application/vnd.mapbox-vector-tile",cache=True)
+        if path == "/streets":
+            return self.json(dict(maps=self.server.streets.maps,errors=self.server.streets.errors,planet=self.server.planet.info()))
+        if path.startswith("/streets/"):
+            _,_,key,name = path.split("/",3)
+            return self.send(self.server.streets.tile(key,name), "application/json", cache=True)
+        if path.startswith("/atlas/"):
+            # Index lookups only. No catalog connection or source TIFF access.
+            name = path.removeprefix("/atlas/")
+            if name not in self.server.tiles.NameToInfo:
+                return self.send_error(404)
+            is_json = name.endswith(".json")
+            return self.send(self.server.tiles.read(name), "application/json" if is_json else "image/webp",
+                             cache=True, compressed=is_json)
+        if path == "/api/status":
+            return self.json({**self.server.scanner.snapshot(), "windows": os.name == "nt"})
+        if path.startswith("/api/"):
+            with catalog.connection(self.server.database) as db:
+                if path == "/api/district":
+                    return self.json(districts.project(db, int(params["id"])))
+                if path == "/api/summary":
+                    return self.json(catalog.summary(db, params.get("demo") == "1"))
+                params.pop("_selected", None)
+                if path in {"/api/images", "/api/map", "/api/export", "/api/gaps"}:
+                    if params.get("project","").startswith("district:"):
+                        db.execute("BEGIN")
+                        region = districts.resolve(db, params["project"])
+                    else:
+                        region = self.region(params)
+                    if path == "/api/gaps":
+                        if region is None or analysis.area(region) <= 0:
+                            raise ValueError("ابتدا محدوده‌ای با مساحت مثبت انتخاب کنید.")
+                        matches = catalog.candidates(db, params, region)
+                        return self.json(analysis.gaps(matches, region, params["since"], params["metres"]))
+                    if region is not None:
+                        viewport = params.get("viewport") if path == "/api/map" else None
+                        catalog.select_area(db, params, region, viewport=viewport)
+                if path == "/api/images":
+                    return self.json(catalog.results(db, params))
+                if path == "/api/map":
+                    return self.json(catalog.markers(db, params))
+                if path == "/api/export":
+                    return self.export(db, params)
+                if path in {"/api/item", "/api/preview"}:
+                    row = get_image(db, params["id"])
+                    if path == "/api/item":
+                        return self.json(row)
+                    if row["sample"] is not None:
+                        return self.send_error(404)
+                    jpeg = self.server.previews.get(row, params.get("large") == "1")
+                    return self.send(jpeg, "image/jpeg")
+            return self.send_error(404)
+
+        if path == "/favicon.ico":
+            return self.send(b"", "image/x-icon", status=204, cache=True)
+        if path.removeprefix("/data/") in ASSETS:
+            file = DATA / path.split("/")[-1]
+        else:
+            file = (WEB / (path.lstrip("/") or "index.html")).resolve()
+            if not file.is_relative_to(WEB.resolve()):
+                return self.send_error(403)
+        if not file.is_file():
+            return self.send_error(404)
+        mime = {".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2"}.get(file.suffix)
+        self.send(file.read_bytes(), mime or mimetypes.guess_type(file)[0] or "application/octet-stream",
+                  cache=file.suffix != ".html")
+
+    def region(self, params):
+        if key := params.get("project"):
+            if not isinstance(key, str):
+                raise ValueError("شناسهٔ محدوده نامعتبر است.")
+            if key.startswith("district:"):
+                with catalog.connection(self.server.database) as db:
+                    return districts.resolve(db, key)
+            with self.server.project_lock:
+                if key not in self.server.projects:
+                    raise ValueError("محدودهٔ پروژه را دوباره وارد کنید.")
+                return self.server.projects[key]
+        if raw := params.get("bbox"):
+            if not isinstance(raw, str):
+                raise ValueError("محدوده نامعتبر است.")
+            region = analysis.rectangle(*catalog.parse_bounds(raw))
+            if region.area:  # A click on coincident markers is a point search.
+                return region
+
+    def save_project(self, region):
+        key = secrets.token_hex(16)
+        with self.server.project_lock:
+            projects = self.server.projects
+            if len(projects) >= 16:
+                projects.pop(next(iter(projects)))
+            projects[key] = region
+        return key
+
+    def measure(self, body, path):
+        token = body.get("ticket")
+        if not isinstance(token, str) or not 1 <= len(token) <= 64:
+            raise ValueError("شناسهٔ سنجش نامعتبر است.")
+        jobs = self.server.coverage_jobs
+        with self.server.coverage_lock:
+            if path.endswith("/cancel"):
+                if token in jobs:
+                    jobs[token].set()
+                return {"cancelled": token in jobs}
+            if token in jobs or len(jobs) >= 2:
+                raise ValueError("دو سنجش هم‌زمان مجاز است. کمی بعد دوباره تلاش کنید.")
+            event = jobs[token] = threading.Event()
+        try:
+            with catalog.connection(self.server.database) as db:
+                budget = observations.Budget(event)
+                if path == "/api/history":
+                    return observations.history(db,body,budget)
+                if path == "/api/scene":
+                    return observations.scene(get_image(db,body["id"]),body,budget)
+                if path == "/api/changes":
+                    rows = [get_image(db,body[key]) for key in ("before","after")]
+                    return self.server.changes.calculate(rows,body,event)
+                if path == "/api/plan":
+                    params = dict(parse_qsl(body["query"]))
+                    return observations.plan_cover(db,params,self.region(params),body,budget)
+                row = get_image(db, int(body["id"]))
+            region = self.region(body)
+            result = coverage.estimate(row, region, event)
+            result["measured"] = int(time.time())
+            with catalog.connection(self.server.database) as db:
+                districts.remember(db, row, region, result)
+            return result
+        finally:
+            with self.server.coverage_lock:
+                jobs.pop(token, None)
+
+    def modify(self, path, body):
+        if path in {"/api/changes/start", "/api/changes/status", "/api/changes/cancel"}:
+            token = body.get("ticket")
+            if not isinstance(token,str) or not 1<=len(token)<=64:
+                raise ValueError("شناسهٔ پردازش نامعتبر است.")
+            jobs = self.server.changes
+            if path.endswith("/cancel"):
+                return jobs.cancel(token)
+            if path.endswith("/status"):
+                return jobs.status(token)
+            with catalog.connection(self.server.database) as db:
+                rows = [get_image(db,body[k]) for k in ("before","after")]
+            return jobs.start(token,rows,body)
+        if path in {"/api/coverage", "/api/coverage/cancel", "/api/history", "/api/scene", "/api/changes", "/api/plan"}:
+            return self.measure(body,path)
+        if path == "/api/planet":
+            return self.server.planet.select(body["path"])
+        if path == "/api/planet/choose":
+            return {"path":planet.choose()}
+        if path == "/api/districts":
+            with self.server.project_lock:
+                layer = self.server.layers.get(body.get("key"))
+            if layer is None:
+                raise ValueError("لایه دیگر در حافظه نیست. شیپ‌فایل را دوباره وارد کنید.")
+            with catalog.connection(self.server.database) as db:
+                return districts.create(db, layer, body)
+        if path == "/api/project":
+            region = analysis.project(body)
+            return dict(key=self.save_project(region), geometry=shapely.geometry.mapping(region))
+        if path == "/api/compare":
+            with catalog.connection(self.server.database) as db:
+                rows = [get_image(db, int(body[key])) for key in ("before", "after")]
+            with self.server.previews.workers:
+                try:
+                    return compare(rows, body)
+                except (OSError, RasterioError) as exc:
+                    raise ValueError("خواندن تصاویر ممکن نشد. اتصال درایو و فایل‌ها را بررسی کنید.") from exc
+        scanner = self.server.scanner
+        if path == "/api/choose":
+            return {"path": choose_directory()}
+        if path == "/api/scan":
+            scanner.start(body["path"].strip().strip('"'))
+            return scanner.snapshot()
+        if path == "/api/cancel":
+            scanner.stop.set()
+            return scanner.snapshot()
+        with catalog.connection(self.server.database) as db:
+            image_id = int(body["id"])
+            row = get_image(db, image_id)
+            if path == "/api/favorite":
+                db.execute("UPDATE images SET favorite=? WHERE id=?", (int(bool(body["favorite"])), image_id))
+            elif path == "/api/location":
+                catalog.set_location(db, self.server.atlas, image_id, float(body["lon"]), float(body["lat"]))
+            elif path == "/api/reveal" and os.name == "nt" and row["root_id"]:
+                if not Path(row["path"]).is_file():
+                    raise ValueError("فایل اصلی در دسترس نیست.")
+                subprocess.Popen([str(Path(os.environ["SystemRoot"]) / "explorer.exe"), "/select,", row["path"]])
+            else:
+                raise ValueError("عملیات نامعتبر است.")
+            return get_image(db, image_id)
+
+    def export(self, db, params):
+        where, values = catalog.criteria(params)
+        rows = db.execute(f"SELECT {','.join(EXPORT_FIELDS)} FROM images WHERE {where}", values)
+        spatial = params.get("format") == "geojson"
+        suffix = "geojson" if spatial else "csv"
+        self.send_response(200)
+        self.send_header("Content-Type", "application/geo+json" if spatial else "text/csv; charset=utf-8")
+        self.send_header("Content-Disposition", f'attachment; filename="BankTasvir.{suffix}"')
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        if spatial:
+            buffer.write('{"type":"FeatureCollection","features":[')
+        else:
+            buffer.write("\ufeff")
+            writer.writerow(EXPORT_FIELDS)
+        for i, row in enumerate(rows):
+            if spatial:
+                if i:
+                    buffer.write(",")
+                json.dump({"type": "Feature", "geometry": geometry(row), "properties": dict(row)},
+                          buffer, ensure_ascii=False, allow_nan=False)
+            else:
+                writer.writerow("'" + v if isinstance(v, str) and v.lstrip().startswith(("=", "+", "-", "@"))
+                                else v for v in row)
+            if buffer.tell() > 65536:
+                self.wfile.write(buffer.getvalue().encode())
+                buffer.seek(0)
+                buffer.truncate()
+        if spatial:
+            buffer.write("]}")
+        self.wfile.write(buffer.getvalue().encode())
