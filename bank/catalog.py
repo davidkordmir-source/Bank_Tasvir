@@ -7,15 +7,16 @@ from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import analysis, districts, facets
+from . import analysis, districts, facets, archive_index
 from .safety import local_output
 
 PAGE_SIZE = 24
 FIELDS = ("name", "path", "size", "mtime", "date", "width", "height", "bands", "dtype", "crs",
           "resolution", "lon", "lat", "west", "south", "east", "north", "country", "region",
           "iso", "error", "manual", "root_id", "seen", "sample", "date_source", "outline", "acquired", "file_key",
-          "geo_state", "cloud_pct", "cloud_source", "nearby", "distance_m")
-SORTS = {"recent": "date DESC, id DESC", "oldest": "date, id",
+          "geo_state", "cloud_pct", "cloud_source", "nearby", "distance_m", "sensor")
+SORTS = {"timeline": "coalesce(nullif(acquired,''),'~'), id", "newest": "acquired DESC, id DESC",
+         "recent": "date DESC, id DESC", "oldest": "date, id",
          "size": "size DESC, id", "name": "name COLLATE NOCASE, id"}
 
 SCHEMA = """
@@ -30,7 +31,8 @@ CREATE TABLE IF NOT EXISTS images (
     lon REAL, lat REAL, west REAL, south REAL, east REAL, north REAL,
     country TEXT, region TEXT, iso TEXT, error TEXT, manual INTEGER,
     seen INTEGER, sample INTEGER, favorite INTEGER DEFAULT 0, date_source TEXT, outline TEXT, acquired TEXT,
-    file_key TEXT, geo_state TEXT, cloud_pct REAL, cloud_source TEXT, nearby TEXT, distance_m REAL, absent INTEGER NOT NULL DEFAULT 0
+    file_key TEXT, geo_state TEXT, cloud_pct REAL, cloud_source TEXT, nearby TEXT, distance_m REAL, sensor TEXT, digest TEXT, reviewed INTEGER NOT NULL DEFAULT 0,
+    added INTEGER NOT NULL DEFAULT 0, absent INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS no_position ON images(id)
     WHERE root_id>0 AND (west IS NULL OR manual=1 OR crs IS NULL OR crs='');
@@ -59,9 +61,9 @@ CREATE TRIGGER IF NOT EXISTS update_bounds AFTER UPDATE OF west ON images BEGIN
 END;
 """
 BASE_SCHEMA = SCHEMA + districts.SCHEMA
-SCHEMA = BASE_SCHEMA + facets.SCHEMA
+SCHEMA = BASE_SCHEMA + facets.SCHEMA + archive_index.SCHEMA
 UPSERT = f"""
-    INSERT INTO images({','.join(FIELDS)}) VALUES({','.join('?' for _ in FIELDS)})
+    INSERT INTO images({','.join(FIELDS)},added) VALUES({','.join('?' for _ in FIELDS)},unixepoch())
     ON CONFLICT(path) DO UPDATE SET absent=0, {','.join(f'{key}=excluded.{key}' for key in FIELDS)}
 """
 
@@ -126,13 +128,16 @@ def initialize(path, atlas):
             db.execute("ALTER TABLE images ADD COLUMN cloud_pct REAL")
         if columns and "absent" not in columns:
             db.execute("ALTER TABLE images ADD COLUMN absent INTEGER NOT NULL DEFAULT 0")
+        for name, definition in archive_index.COLUMNS.items():
+            if columns and name not in columns:
+                db.execute(f"ALTER TABLE images ADD COLUMN {name} {definition}")
         db.executescript(SCHEMA)
         facets.initialize(db)
         seed_examples(db, atlas)
 
 
 def sources(db):
-    return [dict(row) for row in db.execute("""SELECT roots.*,coalesce(sum(n),0) count,
+    return [dict(row) for row in db.execute("""SELECT roots.*,coalesce(sum(n),0) count, coalesce(sum(bytes),0) size,
         id NOT IN (SELECT root_id FROM paused_roots) enabled FROM roots
         LEFT JOIN image_counts ON id=root_id WHERE id>0 GROUP BY id ORDER BY id""")]
 
@@ -173,6 +178,24 @@ def criteria(params):
     if params.get("view") == "favorites":
         clauses.append("favorite=1")
     view = params.get("view")
+    if view == "duplicates":
+        clauses.append(f"digest IS NOT NULL AND digest IN (SELECT digest FROM ({archive_index.GROUPS}))")
+    if params.get("review") in ("done", "pending"):
+        clauses.append("reviewed=1" if params["review"]=="done" else "reviewed=0")
+    if params.get("sensor"):
+        clauses.append("sensor=? COLLATE NOCASE")
+        values.append(params["sensor"].strip())
+    for key, field, maximum in (("max_cloud","cloud_pct",100), ("max_resolution","resolution",1e7)):
+        if params.get(key) not in ("",None):
+            limit = float(params[key])
+            if not 0 <= limit <= maximum:
+                raise ValueError("آستانهٔ فیلتر نامعتبر است.")
+            clauses.append(field+"<=?")
+            values.append(limit)
+    for key, op in (("acquired_from", ">="), ("acquired_to", "<=")):
+        if params.get(key):
+            clauses.append("acquired>'' AND acquired" + op + "?")
+            values.append(date.fromisoformat(params[key]).isoformat())
     if view == "missing":
         clauses.append("lon IS NULL" if params.get("demo") == "1" else facets.MISSING)
     if view == "failed":
@@ -188,8 +211,9 @@ def criteria(params):
             values.append(params[field])
     if query := params.get("q", "").strip():
         clauses.append("""(instr(lower(name), lower(?)) OR instr(country, ?) OR instr(region, ?)
-                          OR instr(lower(crs), lower(?)) OR instr(lower(path), lower(?)) OR instr(lower(nearby), lower(?)))""")
-        values.extend([query] * 6)
+                          OR instr(lower(crs), lower(?)) OR instr(lower(path), lower(?)) OR instr(lower(nearby), lower(?))
+                          OR instr(lower(sensor),lower(?)) OR instr(lower(dtype),lower(?)))""")
+        values.extend([query] * 8)
     for key, op in (("from", ">="), ("to", "<=")):
         if params.get(key):
             clauses.append("date" + op + "?")
@@ -243,14 +267,18 @@ def select_area(db, params, region, *, viewport=None):
 
 def unfiltered(params):
     return (params.get("view") in ("", "all", None) and params.get("demo") != "1"
-            and not any(params.get(k) for k in ("bbox","project","_selected","country","region",
-                                                "root_id","q","from","to","bands")))
+            and not any(params.get(k) not in (None,"") for k in ("bbox","project","_selected","country","region",
+                                                "root_id","q","from","to","bands","sensor","review",
+                                                "max_cloud","max_resolution","acquired_from","acquired_to")))
 
 
 def results(db, params):
     where, args = criteria(params)
     order = SORTS.get(params.get("sort"), SORTS["recent"])
     source = "images"
+    simple = unfiltered(params)
+    if simple and params.get("sort") in ("timeline", "newest"):
+        source = "images INDEXED BY " + ("timeline" if params["sort"]=="newest" else "undated_last")
     if params.get("project","").startswith("district:"):
         district_id = int(params["project"].split(":")[1])
         # Drive from the small membership index, never from a million-row date
@@ -276,10 +304,14 @@ def results(db, params):
         return dict(count=0,page=1,pages=1,items=[])
     pages = max(1, math.ceil(count / PAGE_SIZE))
     page = max(1, min(int(params.get("page", 1)), pages))
-    records = db.execute(f"SELECT * FROM {source} WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
-                         [*args, PAGE_SIZE, (page-1)*PAGE_SIZE])
+    # Skip through only the index on deep acquisition pages before reading full rows.
+    query = f"SELECT * FROM {source} WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?"
+    if simple and params.get("sort") in ("timeline", "newest"):
+        query = f"SELECT * FROM images WHERE id IN ({query.replace('SELECT *','SELECT id',1)}) ORDER BY {order}"
+    records = db.execute(query, [*args, PAGE_SIZE, (page-1)*PAGE_SIZE])
     items = list(map(dict, records))
     for item in items:
+        archive_index.decorate(db,item)
         item["has_outline"] = bool(item.pop("outline"))
         if params.get("project","").startswith("district:"):
             stamp = params["project"].split(":")[2]

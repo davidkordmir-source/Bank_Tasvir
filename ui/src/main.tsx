@@ -2,7 +2,7 @@ import brand from '../../bank/data/brand.svg?url';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {
-  ArrowDownToLine, ArrowDownWideNarrow, ChevronDown, ChevronLeft, ChevronRight, CircleHelp,
+  GalleryVerticalEnd, Orbit, ArrowDownToLine, ArrowDownWideNarrow, ChevronDown, ChevronLeft, ChevronRight, CircleHelp,
   Cloud, CloudSun, ImageOff, PenLine, Scan as Draw, Settings2, Database, FolderPlus, Globe2, HardDrive, Images, LayoutGrid, List, MapPin, MapPinOff,
   Menu, PanelRightClose, RefreshCw, Search, SlidersHorizontal, Star, X, LocateFixed, CalendarDays, ShieldCheck,
 } from 'lucide-react';
@@ -15,6 +15,8 @@ import {DetailDialog, Favorite, FilterDialog, Help, ImportDialog, Preview} from 
 import {api, Bounds, cloudLabel, Counts, Country, faDate, Filters, groupCountries, initial, normalizeNumbers, num, Photo, photoVersion, Results, Scan, size, sorts, Summary, views} from './model';
 import '@fontsource-variable/vazirmatn';
 import './style.css';
+import {Studio} from './Studio';
+import {GlobeDialog} from './Globe';
 
 const flags = import.meta.glob('../../node_modules/flag-icons/flags/4x3/*.svg', {eager:true, import:'default', query:'?url'});
 
@@ -71,7 +73,7 @@ function App() {
   const [mobileMenu, setMobileMenu] = useState(false);
   const [collapsed,setCollapsed] = useState(false);
   const [list, setList] = useState(false);
-  const [dialog, setDialog] = useState<'region'|'quality'|'import'|'filter'|'help'|'gaps'|'compare'|'plan'|'change'|'time'|''>('');
+  const [dialog, setDialog] = useState<'studio'|'globe'|'region'|'quality'|'import'|'filter'|'help'|'gaps'|'compare'|'plan'|'change'|'time'|''>('');
   const [detail, setDetail] = useState<Photo | null>(null);
   const [focus, setFocus] = useState<Photo | null>(null);
   const [destination, setDestination] = useState<Bounds | null>(null);
@@ -302,6 +304,12 @@ function App() {
           {search ? <button className="plain" aria-label="پاک کردن جست‌وجو" onClick={() => setSearch('')}><X size={15}/></button> : <kbd>/</kbd>}
         </div>
         <div className="spacer"/>
+        <button className="secondary studio-link" title="گالری و میز کار" onClick={()=>setDialog('studio')}>
+          <GalleryVerticalEnd size={18}/><span>گالری و میز کار</span>
+        </button>
+        <button className="secondary globe-link" title="کرهٔ سه‌بعدی" onClick={()=>setDialog('globe')}>
+          <Orbit size={18}/><span>کرهٔ سه‌بعدی</span>
+        </button>
         {!demo && summary?.roots.some(r=>r.enabled)
           ? <button className="offline" onClick={() => setDialog('import')}>
             {scan?.offline.length ? <><MapPinOff size={15}/> دسترسی ناقص به پوشه‌ها</> : <><i/> همگام‌سازی خودکار</>}
@@ -455,6 +463,10 @@ function App() {
         </div>
       </div>
     </main>
+    {dialog === 'globe' && <GlobeDialog photos={result?.items ?? []} close={()=>setDialog('')}
+      open={photo=>{setDialog('');setDetail(photo);}}/>}
+    {dialog === 'studio' && <Studio summary={summary} demo={!!demo} filters={filters} project={project} revision={revision}
+      offline={offline} open={setDetail} close={()=>setDialog('')} sources={()=>setDialog('import')}/>}
     {dialog === 'region' && <NamedRegionDialog items={summary?.districts ?? []} project={project} bbox={filters.bbox}
       close={()=>setDialog('')} done={p=>{
         if (p) openDistrict(p);
@@ -477,10 +489,10 @@ function App() {
     {dialog === 'compare' && <CompareDialog key={pairVersion} pair={pair} close={() => setDialog('')}/>}
     {dialog === 'help' && <Help close={() => setDialog('')}/>}
     {detail && <DetailDialog photo={detail} offline={offline(detail)} windows={!!scan?.windows} toggle={toggle} point={point}
-      pick={() => {setPickFor(detail); setDetail(null); setHiddenMap(false); setExpanded(true);}}
+      pick={() => {setDialog(''); setPickFor(detail); setDetail(null); setHiddenMap(false); setExpanded(true);}}
       saved={p => {setDetail(p); setPoint(undefined); refresh();}}
       close={() => {setDetail(null); setPoint(undefined);}}
-      locate={() => {setFocus({...detail}); setHiddenMap(false); setDetail(null); setPoint(undefined);}}/>}
+      locate={() => {setDialog('');setFocus({...detail}); setHiddenMap(false); setDetail(null); setPoint(undefined);}}/>}
     {notice && <button className="notice" role="status" onClick={() => setNotice('')}>{notice}<X size={15}/></button>}
   </div>;
 }

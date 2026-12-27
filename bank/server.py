@@ -17,7 +17,7 @@ from urllib.parse import parse_qsl, urlsplit
 import shapely
 from rasterio.errors import RasterioError
 
-from . import analysis, catalog, coverage, districts, facets, observations, planet, quality, shapes
+from . import analysis, archive_index, catalog, coverage, studio, districts, facets, observations, planet, quality, shapes
 from .basemap import Basemap, FORMATS
 from .safety import regular_file, TIFF_EXTENSIONS
 from .change_jobs import ChangeJobs
@@ -30,7 +30,7 @@ WEB = Path(__file__).parent / "web"
 ASSETS = {"map.json", "bmng.jpg", "examples.png"}
 EXPORT_FIELDS = ["name", "path", "country", "region", "lon", "lat", "west", "south", "east",
               "north", "crs", "resolution", "width", "height", "bands", "size", "date",
-              "favorite", "manual", "error", "geo_state", "nearby", "distance_m", "cloud_pct", "cloud_source"]
+              "favorite", "manual", "sensor", "acquired", "reviewed", "error", "geo_state", "nearby", "distance_m", "cloud_pct", "cloud_source"]
 
 
 def geometry(row):
@@ -153,10 +153,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def send(self, body, mime, status=200, cache=False, compressed=False):
+    def send(self, body, mime, status=200, cache=False, compressed=False, attachment=None):
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
+        if attachment:
+            self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
         if compressed:
             self.send_header("Content-Encoding", "gzip")
         self.send_header("Cache-Control", "private, max-age=86400" if cache else "no-store")
@@ -236,6 +238,33 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
                 raise ValueError("درخواست نامعتبر است.")
+            if path == "/api/landscape":
+                from . import landscape
+                with catalog.connection(self.server.database) as db, self.server.previews.workers:
+                    return self.json(landscape.analyse(db,body))
+            if path == "/api/cartography":
+                from . import cartography as cart
+                action = body["action"]
+                with catalog.connection(self.server.database) as db:
+                    if action == "measure":
+                        return self.json(cart.measure(body["points"]))
+                    if action == "bookmarks":
+                        return self.json(cart.bookmarks(db))
+                    if action == "bookmark":
+                        with db:
+                            result = cart.bookmark(db,body)
+                        return self.json(result)
+                    with self.server.previews.workers:
+                        if action == "render":
+                            return self.json(cart.render(db,body))
+                        if action == "layout":
+                            return self.send(cart.layout(db,body),"text/html; charset=utf-8",
+                                             attachment="BankTasvir-map.html")
+                        if action == "export":
+                            fmt = body["format"]
+                            mime = {"tif":"image/tiff","jpg":"image/jpeg","png":"image/png"}[fmt]
+                            return self.send(cart.export(db,body),mime,attachment=f"BankTasvir-map.{fmt}")
+                raise ValueError("عملیات نقشه نامعتبر است.")
             return self.json(self.modify(path, body))
 
         if path == "/api/basemap":
@@ -269,6 +298,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({**self.server.scanner.snapshot(), "windows": os.name == "nt"})
         if path.startswith("/api/"):
             with catalog.connection(self.server.database) as db:
+                if path == "/api/board":
+                    return self.json([item for item in studio.board(db) if item["available"]])
+                if path == "/api/studio":
+                    db.execute("BEGIN")
+                    return self.json(studio.state(db,self.server.scanner))
+                if path == "/api/report":
+                    with self.server.previews.workers:
+                        return self.send(studio.report(db),"text/html; charset=utf-8",
+                                         attachment="BankTasvir-report.html")
+                if path == "/api/globe":
+                    from . import globe
+                    row = get_image(db,int(params["id"])) if params.get("id") else None
+                    dem = get_image(db,int(params["dem"])) if params.get("dem") else None
+                    with self.server.previews.workers:
+                        return self.send(globe.frame(self.server.basemap,params,row,dem),"image/png")
                 if path == "/api/district":
                     return self.json(districts.project(db, int(params["id"])))
                 if path == "/api/quality":
@@ -303,7 +347,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path in {"/api/item", "/api/preview"}:
                     row = get_image(db, params["id"])
                     if path == "/api/item":
-                        return self.json(row)
+                        return self.json(archive_index.decorate(db,row))
                     if row["sample"] is not None:
                         return self.send_error(404)
                     jpeg = self.server.previews.get(row, params.get("large") == "1")
@@ -423,6 +467,9 @@ class Handler(BaseHTTPRequestHandler):
                 jobs.pop(ticket, None)
 
     def modify(self, path, body):
+        if path == "/api/studio":
+            with catalog.connection(self.server.database) as db:
+                return studio.modify(db,self.server.scanner,body)
         if path in ("/api/regions","/api/regions/cancel"):
             return self.manage_region(path,body)
         if path == "/api/quality":

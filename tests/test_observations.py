@@ -216,7 +216,7 @@ class Observations(unittest.TestCase):
         from bank.geo import Atlas
         dbpath=self.root/"v070.sqlite"
         with catalog.connection(dbpath) as db:
-            db.executescript(catalog.SCHEMA.replace(", acquired TEXT",""))
+            db.executescript(catalog.BASE_SCHEMA.replace(", acquired TEXT",""))
             db.execute("INSERT INTO roots VALUES(1,?,NULL)",(str(self.root),))
             for i,name in enumerate(["first.tif","unlocated.tif"],1):
                 path=self.root/name

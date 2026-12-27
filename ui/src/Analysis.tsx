@@ -11,6 +11,7 @@ const percent = (n: number) => n > 0 && n < .01 ? 'کمتر از ۰٫۰۱٪'
   : n < 99.99999999 && n > 99.99 ? 'بیش از ۹۹٫۹۹٪' : num(n) + '٪';
 
 function dateLabel(photo: Photo) {
+  if (photo.acquired) return 'ثبت • ' + faDate(photo.acquired);
   if (!photo.date) return 'تاریخ نامعلوم';
   const source = photo.sample !== null ? 'نمونه' : photo.date_source === 'tiff' ? 'برچسب TIFF'
     : photo.date_source === 'mtime' ? 'تغییر فایل' : 'منبع نامعلوم';
@@ -158,7 +159,7 @@ export function CompareDialog({pair, close}: {pair: Photo[]; close: () => void})
   const [frame, setFrame] = useState<Frame>();
   const [error, setError] = useState('');
   const [split, setSplit] = useState(50);
-  const ordered = [...pair].sort((a,b) => (a.date || '').localeCompare(b.date || ''));
+  const ordered = [...pair].sort((a,b) => (a.acquired || a.date || '').localeCompare(b.acquired || b.date || ''));
   if (swapped) ordered.reverse();
   const [before, after] = ordered;
   useEffect(() => {

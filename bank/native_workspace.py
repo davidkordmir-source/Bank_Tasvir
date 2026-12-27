@@ -153,7 +153,14 @@ class Workspace(BasemapControls):
         self.base_btn.setChecked(True)
         self.base_btn.setToolTip("نقشهٔ پایه")
         self.image_btn.setToolTip("نمایش TIFF انتخابی روی نقشه  •  Ctrl+I")
-        row(modes, self.base_btn, self.image_btn, self.compare_btn, spacing=3)
+        self.studio_btn = action("استودیوی آرشیو", "Grid2X2", self.open_studio,
+                                 "استودیوی آرشیو  •  Ctrl+Shift+G", "mode")
+        self.globe_btn = action("کرهٔ سه‌بعدی", "Earth", self.open_globe, kind="mode")
+        self.cartography_btn = action("کارتوگرافی", "Layers", self.open_cartography, kind="mode")
+        self.mode_titles = {b: b.text() for b in (
+            self.base_btn, self.image_btn, self.compare_btn, self.studio_btn,
+            self.globe_btn, self.cartography_btn)}
+        row(modes, *self.mode_titles, spacing=3)
         self.offline, offline = page(spacing=0)
         self.offline.setParent(self.header)
         self.live_status = flexible(label("●  آفلاین", "live"))
@@ -672,6 +679,7 @@ class Workspace(BasemapControls):
             ("Ctrl+F", self.find_image),
             ("Ctrl+B", self.toggle_panel),
             ("Ctrl+G", self.film.click),
+            ("Ctrl+Shift+G", self.open_studio),
             ("Ctrl+Return", self.compare_flow),
             ("F1", self.help),
             ("F11", self.fullscreen),
@@ -861,7 +869,12 @@ class Workspace(BasemapControls):
         self.brand.setGeometry(w - gap - 174, (bar_h - 46) // 2, 174, 46)
         self.subtitle.setVisible(not compact)
         self.offline.setGeometry(gap, 0, 210, bar_h)
-        mode_width = 300 if compact else 346
+        # Keep all tools reachable at the desktop minimum size.
+        narrow = w < 1120
+        for btn, title in self.mode_titles.items():
+            btn.setText(title if not narrow or btn is self.studio_btn else "")
+            btn.setMinimumWidth(0 if btn.text() else 37)
+        mode_width = min(w - 462, 466 if narrow else 710)
         self.modes.setGeometry((w - mode_width) // 2, (bar_h - 42) // 2, mode_width, 42)
         self.ribbon.setGeometry(0, h - footer, w, footer)
         self.scale_text.setVisible(w >= 980)
@@ -897,7 +910,7 @@ class Workspace(BasemapControls):
         for btn in (*self.tabs.buttons(), self.film):
             color = self.theme.accent if btn.isChecked() else self.theme.muted
             btn.setIcon(icon(btn.symbol, color, 21))
-        for btn in (self.base_btn, self.image_btn, self.compare_btn):
+        for btn in self.mode_titles:
             color = self.theme.on_accent if btn.isChecked() else self.theme.muted
             btn.setIcon(icon(btn.symbol, color, 17))
         self.place_notice()

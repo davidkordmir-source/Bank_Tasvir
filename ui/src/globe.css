@@ -1,0 +1,41 @@
+dialog.earth-shell {
+  position:fixed;inset:0;margin:auto;padding:14px;width:100vw;height:100dvh;max-width:none;max-height:none;
+  overflow:hidden;border:0;color:#e4f2ff;background:#050d1c;box-sizing:border-box;
+}
+dialog.earth-shell[open]{display:grid;grid-template-columns:304px minmax(0,1fr);gap:12px}
+.earth-shell::backdrop{background:#050d1c}
+.earth-tools {
+  display:flex;flex-direction:column;gap:11px;overflow:auto;min-height:0;
+  background:#0e2035;border-radius:17px;border:1px solid #20394f;padding:16px;font-size:14px;
+}
+.earth-shell .earth-row{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.earth-shell .earth-row button:not(:only-of-type){flex:1}
+.earth-shell .earth-caption,.earth-shell output{color:#71e6d7;font-weight:600}
+.earth-shell h2{margin:0;color:#edf6ff;font-size:23px}
+.earth-shell p,.earth-shell small{font-size:12.5px;line-height:1.8;color:#adc6de;margin:0;overflow-wrap:anywhere}
+.earth-shell small,.earth-shell output{text-align:center}
+.earth-shell output{margin-top:auto;padding-top:14px;font-size:13px;font-variant-numeric:tabular-nums}
+.earth-tools label{display:grid;gap:5px;font-weight:500}
+.earth-tools button,.earth-tools select {
+  border:1px solid #2c4963;border-radius:9px;min-height:36px;padding:5px 10px;
+  background:#162f48;color:#e2f1ff;font-size:14px;
+}
+.earth-tools button{display:flex;justify-content:center;align-items:center;gap:6px}
+.earth-tools button:not(:disabled):hover,.earth-tools select:hover{background:#27455d}
+.earth-tools button.earth-detail{background:#6ce3ce;color:#062436;border:0;font-weight:700}
+.earth-tools button.earth-detail:hover:not(:disabled){background:#87f7e5}
+.earth-sky {
+  display:grid;place-items:center;container-type:size;min-height:0;
+  background:radial-gradient(1px 1px at 36px 26px,#e2f3ff77,transparent) 0 0 / 133px 83px,
+    radial-gradient(1px 1px at 88px 67px,#bfdaff70,transparent) 10px 0 / 97px 121px,
+    radial-gradient(ellipse at center,#0e2440,#050d1c 76%);
+}
+.earth-sky canvas {width:90cqmin;aspect-ratio:1;cursor:grab;touch-action:none;outline:none}
+.earth-sky canvas:active{cursor:grabbing}
+.earth-sky canvas:focus-visible{outline:1px dashed #80cfee60;outline-offset:10px}
+.earth-sky.whole canvas{border-radius:50%;box-shadow:0 0 14px #69ceff79,0 0 72px #3997ea5c}
+@media(max-width:740px) {
+  dialog.earth-shell[open]{grid-template-columns:1fr;grid-template-rows:46% minmax(0,1fr);gap:6px;padding:8px}
+  .earth-sky{grid-row:1}
+  .earth-tools{padding:10px;gap:7px}
+}

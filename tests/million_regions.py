@@ -10,7 +10,7 @@ from unittest.mock import patch
 import shapely as shp
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from bank import catalog, districts, facets
+from bank import catalog, districts, facets, studio, scan
 
 
 def benchmark(directory):
@@ -54,6 +54,12 @@ def benchmark(directory):
         timed("insert_and_index_s", populate)
         assert timed("summary_s",lambda: catalog.summary(db,False))["total"] == 1_000_000
         assert len(timed("archive_page_s",lambda: catalog.results(db,{}))["items"]) == 24
+        timer = scan.Scanner(path,None)
+        assert timed("dashboard_s",lambda: studio.state(db,timer))["counts"]["total"] == 1_000_000
+        newest = timed("newest_page_s",lambda: catalog.results(db,dict(sort="newest")))
+        assert newest["items"][0]["acquired"]=="2025-03-08"
+        last = timed("deep_timeline_s",lambda: catalog.results(db,dict(sort="timeline",page=41667)))
+        assert len(last["items"])==16 and last["items"][-1]["id"]==1_000_000
         world = timed("world_points_s",lambda: catalog.markers(db,dict(step=10,viewport="-180,-90,180,90")))
         assert sum(p["count"] for p in world) == 1_000_000
         region = shp.box(50.98,32.98,51.02,33.02)
@@ -64,6 +70,11 @@ def benchmark(directory):
             first = timed("save_commit_s",save)
             params = dict(project=first["key"],sort="best")
             assert first["counts"]["total"] == 8
+            filters = dict(project=first["key"],max_cloud="25",acquired_from="2025-03-02",sort="timeline")
+            with db:
+                studio.modify(db,timer,dict(action="save",name="کم‌ابر",filters=filters))
+            saved = studio.state(db,timer)["collections"][0]["filters"]
+            assert timed("smart_query_s",lambda: catalog.results(db,saved))["count"]==2
             rows = timed("named_page_s",lambda: catalog.results(db,params))
             assert rows["count"] == 8 and len(rows["items"]) == 8
             assert timed("named_cloud_s",lambda:catalog.results(db,dict(params,view="cloudy")))["count"] == 6

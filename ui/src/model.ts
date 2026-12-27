@@ -14,6 +14,10 @@ export type Photo = {
   seen: number | null;
   mtime: number | null;
   date: string;
+  acquired?: string | null;
+  sensor?: string | null;
+  reviewed?: boolean;
+  copies?: number;
   date_source: 'tiff'|'mtime'|null;
   coverage?: number|null;
   has_outline?: boolean;

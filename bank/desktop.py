@@ -69,6 +69,7 @@ class Window(RegionControls, Workspace, QMainWindow):
         self.point = None
         self.pair = []
         self.items = []
+        self.studio = None
         self.build_workspace()
         self.reload()
         self.scanner.watch()
@@ -95,12 +96,35 @@ class Window(RegionControls, Workspace, QMainWindow):
         dialog.exec()
         dialog.deleteLater()
 
+    def open_studio(self):
+        from .native_studio import Studio
+        if self.studio is None:
+            self.studio = Studio(self)
+            self.studio.finished.connect(self.studio_closed)
+        if self.studio.isMinimized():
+            self.studio.showNormal()
+        self.studio.show()
+        self.studio.raise_()
+        self.studio.activateWindow()
+
+    def studio_closed(self, *_):
+        self.studio = None
+
+    def open_globe(self):
+        from .native_globe import show_globe
+        show_globe(self)
+
+    def open_cartography(self):
+        from .native_cartography import show_cartography
+        show_cartography(self)
+
     def help(self):
         QMessageBox.information(
             self,
             "راهنما",
             "Ctrl+S ذخیره یا مدیریت محدوده • پس از رسم کادر، انتخاب شیپ یا GeoJSON\n"
             "Ctrl+T ظاهر  •  Ctrl+I تصویر روی نقشه  •  F11 تمام‌صفحه  •  Esc بستن پنل یا توقف\n"
+            "Ctrl+Shift+G استودیوی آرشیو، خط زمان، بازبینی، میز کار و سلامت پوشه‌ها\n"
             "Ctrl+B پنل  •  Ctrl+G گالری  •  Ctrl+F جست‌وجو  •  Alt+1/2/3 آرشیو، لایه‌ها، تحلیل\n"
             "Ctrl+M نقشهٔ پایه  •  Ctrl+0 جهان  •  Ctrl+9 نمای کامل نقشهٔ پایه  •  کلیدهای + و − برای زوم\n"
             "با چرخ ماوس زیر نشانگر زوم کنید. برای حرکت از کشیدن نقشه یا کلیدهای جهت روی نقشه استفاده کنید.\n"
@@ -700,6 +724,9 @@ class Window(RegionControls, Workspace, QMainWindow):
         self.feedback("درخواست توقف ثبت شد")
 
     def closeEvent(self, event):
+        if self.studio and not self.studio.close():
+            event.ignore()
+            return
         self.settings.setValue("sidebar", not self.panel.isHidden())
         self.settings.setValue("gallery", self.film.isChecked())
         self.settings.sync()
