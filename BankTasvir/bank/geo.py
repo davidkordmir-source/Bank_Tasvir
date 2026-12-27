@@ -1,6 +1,8 @@
 """Local GeoTIFF inspection and rendering. All catalog coordinates are WGS 84."""
 
 import gzip
+import os
+import hashlib
 import io
 import json
 import math
@@ -130,11 +132,14 @@ def acquisition_date(ds):
 
 
 def image_metadata(path, atlas):
-    meta = {"acquired": "", "geo_state": "failed", "cloud_source": "unknown"}
+    meta = {"acquired": "", "sensor":"", "geo_state": "failed", "cloud_source": "unknown"}
     try:
         with open_tiff(path) as ds:
             meta.update(acquired=acquisition_date(ds), width=ds.width, height=ds.height, bands=ds.count,
                         dtype=ds.dtypes[0], crs=ds.crs.to_string() if ds.crs else "")
+            tags = {k.upper(): v.strip() for k,v in ds.tags().items()}
+            meta["sensor"] = next((tags[k][:120] for k in
+                ("SENSOR_ID","SENSOR","INSTRUMENT","SPACECRAFT_ID") if tags.get(k)), "")
             meta["geo_state"] = "invalid"
             meta["cloud_pct"], meta["cloud_source"] = assess(ds, path)
             if stamp := ds.tags().get("TIFFTAG_DATETIME"):
@@ -221,15 +226,22 @@ class Previews:
         self.workers = threading.BoundedSemaphore(2)
 
     def get(self, row, large):
-        # One cache slot per real row. Paths are not used as cache filenames.
-        cache = self.cache / f"{row['id'] // 1000}" / f"{row['id']}.jpg"
+        # Direct-mapped disk cache. Include the row identity in the 100ns
+        # version token so a slot collision can never just reuse the scan stamp.
+        slot = row["id"] % 4096
+        cache = self.cache / f"{slot // 1000}" / f"{slot}.jpg"
         # Include same-size replacements with preserved file times in cache invalidation.
-        version = row.get("seen") or row["mtime"]
+        key = (row["id"], row.get("seen"), row["mtime"], row.get("file_key"), row.get("size"))
+        version = 946684800000000000 + 100 * int.from_bytes(
+            hashlib.blake2b(repr(key).encode(),digest_size=7).digest())
         if not large:
             try:
                 info = regular_file(cache).stat()
                 if info.st_mtime_ns == version and info.st_size <= 2 * 1024**2:
-                    return cache.read_bytes()
+                    with cache.open("rb") as f:
+                        # A different worker could have replaced the slot since stat().
+                        if os.fstat(f.fileno()).st_mtime_ns == version:
+                            return f.read(2 * 1024**2)
             except FileNotFoundError:
                 pass
         with self.workers:

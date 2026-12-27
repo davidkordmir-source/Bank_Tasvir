@@ -2,6 +2,7 @@
 
 import os
 import stat
+import shutil
 import sqlite3
 from itertools import chain, islice
 import threading
@@ -109,7 +110,7 @@ def differences(db, root_id, files, stop, retry, warning, updates):
     candidates = {}
     skipped = errors = 0
     rows = db.execute("""SELECT id,path,mtime,size,file_key,absent,manual,date_source,
-                         acquired IS NOT NULL current, error IS NOT NULL error, width, cloud_source
+                         acquired IS NOT NULL current, error IS NOT NULL error, width, cloud_source, sensor
                          FROM images WHERE root_id=?""", (root_id,))
     for old in rows:
         if stop.is_set():
@@ -132,8 +133,8 @@ def differences(db, root_id, files, stop, retry, warning, updates):
             updates[path] = info
         elif old["absent"]:
             changes.append((path, info, old))
-        elif old["cloud_source"] is None:
-            # First 0.14 pass only. The stored version avoids reading the raster again next pass.
+        elif old["cloud_source"] is None or old["sensor"] is None:
+            # Metadata upgrade pass only. The stored version avoids reading the raster again next pass.
             updates[path] = info
         else:
             if old["file_key"] is None:
@@ -205,7 +206,7 @@ def apply_batch(db, moved, changed, stamp):
         ready = []
         for row in changed:
             old = db.execute("""SELECT manual,lon,lat,west,east,south,north,country,region,iso,width,absent,
-                                mtime,size,file_key,cloud_source,date_source,acquired FROM images WHERE path=?""", (row["path"],)).fetchone()
+                                mtime,size,file_key,cloud_source,sensor,date_source,acquired FROM images WHERE path=?""", (row["path"],)).fetchone()
             if old and not row.get("width"):
                 # A partially written or temporarily locked file cannot replace
                 # good metadata. Leave its old signature so the next pass retries.
@@ -213,18 +214,18 @@ def apply_batch(db, moved, changed, stamp):
                 if old["width"]:
                     continue
                 if not old["absent"] and same:
-                    if old["cloud_source"] is None:
-                        db.execute("""UPDATE images SET geo_state='failed',cloud_source='unknown'
+                    if old["cloud_source"] is None or old["sensor"] is None:
+                        db.execute("""UPDATE images SET geo_state='failed',cloud_source='unknown',sensor=''
                                       WHERE path=?""",(row["path"],))
                         ready_quality = True
                     continue
-            if (old and not old["absent"] and old["cloud_source"] is None
+            if (old and not old["absent"] and (old["cloud_source"] is None or old["sensor"] is None)
                     and (old["manual"] or old["date_source"] and old["acquired"] is not None)
                     and (old["mtime"],old["size"]) == (row["mtime"],row["size"])
                     and (not old["file_key"] or old["file_key"] == row["file_key"])):
                 # Backfill without resetting measurements, favourites, pins or dates.
-                db.execute("""UPDATE images SET cloud_pct=?,cloud_source=?,geo_state=?,file_key=?,nearby=?,distance_m=?
-                              WHERE path=?""", (row.get("cloud_pct"),row["cloud_source"],
+                db.execute("""UPDATE images SET sensor=?,cloud_pct=?,cloud_source=?,geo_state=?,file_key=?,nearby=?,distance_m=?
+                              WHERE path=?""", (row.get("sensor",""),row.get("cloud_pct"),row["cloud_source"],
                               row["geo_state"],row["file_key"],row.get("nearby"),row.get("distance_m"),row["path"]))
                 ready_quality = True
                 continue
@@ -255,6 +256,9 @@ class Scanner:
         self.active = set()
         self.offline = set()
         self.revision = 0
+        self.storage = {}
+        from .duplicates import DuplicateJob
+        self.duplicates = DuplicateJob(self)
 
     def notify(self):
         with self.lock:
@@ -299,10 +303,11 @@ class Scanner:
     def close(self):
         with self.lock:
             self.closed.set()
+            self.duplicates.stop.set()
             for cancel in self.interrupts.values():
                 cancel.set()
             self.stop.set()
-            threads = [*self.watchers.values(), self.worker]
+            threads = [*self.watchers.values(), self.worker, self.duplicates.thread]
         deadline = time.monotonic() + 1
         for thread in threads:
             if thread:
@@ -417,6 +422,13 @@ class Scanner:
                     if db.execute("SELECT 1 FROM paused_roots WHERE root_id=?",(root_id,)).fetchone():
                         return set()
                     missing, warning = self.scan(db, root, root_id, stop, pending, retry)
+                if not stop.is_set() and not warning and (
+                        time.monotonic()-self.storage.get(root_id,(-100,))[0] > 60):
+                    try:
+                        usage = shutil.disk_usage(root)
+                        self.storage[root_id] = (time.monotonic(),usage.free,usage.total)
+                    except OSError:
+                        self.storage.pop(root_id,None)
                 if not stop.is_set():
                     with self.lock:
                         if stop.is_set():

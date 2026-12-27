@@ -1,5 +1,6 @@
 """Shared archive presentation and a cancellable, viewport-only filmstrip."""
 
+from html import escape
 import json
 from collections import OrderedDict
 from functools import lru_cache
@@ -45,6 +46,18 @@ def details(row):
     if row.get("coverage") is not None:
         parts.append(f"{row['coverage']:.1f}٪ هندسی")
     return fa("   ·   ".join(parts))
+
+
+def tooltip(text):
+    # Qt auto-detects rich tooltip text. Keep file names and tags inert.
+    return "<qt>" + escape(str(text)).replace("\n", "<br>") + "</qt>" if text else ""
+
+
+def readable(row):
+    # Missing or invalid geolocation is an error for maps only. Preserve
+    # access to raw pixels for ordinary image inspection and annotation.
+    return bool(row and row.get("geo_state") != "failed" and
+                not (row.get("error") and not row.get("width")))
 
 
 def preview(row, stop):
