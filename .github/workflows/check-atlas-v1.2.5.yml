@@ -1,0 +1,99 @@
+name: Verify each Windows entry point for Bank Tasvir v1.2.5
+on:
+  push:
+    branches: ["verify/atlas-dream-v1.2.5"]
+permissions: {}
+concurrency: bank-tasvir-verify-ui-v1.2.5
+jobs:
+  verify:
+    if: github.repository == 'davidkordmir-source/Bank_Tasvir'
+    runs-on: windows-latest
+    timeout-minutes: 26
+    steps:
+      - name: Fetch and verify the complete x64 distribution
+        id: distribution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          curl.exe -fsSL --retry 3 -o package.zip "https://github.com/davidkordmir-source/Bank_Tasvir/archive/refs/heads/windows-v1.2.5.zip"
+          if ($LASTEXITCODE -ne 0) { throw "Download failed" }
+          if ((Get-FileHash package.zip -Algorithm SHA256).Hash -ne '510f28540ea12f17e76e3df95ad03b1a1eb1c12d1cab79a722868e224514bad0') { throw 'Checksum mismatch' }
+          curl.exe -fsSL --retry 3 -o source.zip "https://github.com/davidkordmir-source/Bank_Tasvir/archive/4f2527f2cdeb899e807eeebc28676e34a11a20b1.zip"
+          if ($LASTEXITCODE -ne 0) { throw "Test source download failed" }
+          tar.exe -xf package.zip
+          if ($LASTEXITCODE -ne 0) { throw "Package extraction failed" }
+          tar.exe -xf source.zip "Bank_Tasvir-4f2527f2cdeb899e807eeebc28676e34a11a20b1/tests"
+          if ($LASTEXITCODE -ne 0) { throw "Test extraction failed" }
+          @'
+          import faulthandler,os,runpy,sys,threading,time
+          from pathlib import Path
+          test=Path(sys.argv[1])
+          sys.argv=[str(test)]
+          def progress():
+              installed=Path(os.environ["LOCALAPPDATA"])/"Programs"/"BankTasvir"/"1.2.5"
+              for count in range(1,18):
+                  time.sleep(20)
+                  present=installed.is_dir()
+                  print("Elapsed seconds",count*20,"entry",test.name,flush=True)
+                  if test.name=="windows_setup.py":
+                      print("Installed files",sum(1 for path in installed.rglob("*") if path.is_file()) if present else 0,
+                            "uninstaller present",(installed/"Uninstall.exe").exists(),flush=True)
+          threading.Thread(target=progress,daemon=True).start()
+          faulthandler.dump_traceback_later(60,repeat=True)
+          print("Starting",test.name,flush=True)
+          runpy.run_path(str(test),run_name="__main__")
+          faulthandler.cancel_dump_traceback_later()
+          print("Finished",test.name,flush=True)
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $env:RUNNER_TEMP 'entry-check.py')
+      - name: Launch the portable x64 executable and check its temporary catalog
+        timeout-minutes: 5
+        if: ${{ !cancelled() && steps.distribution.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PROJ_NETWORK = 'OFF'
+          $env:BANK_SOFTWARE = '1'
+          $tests = (Resolve-Path 'Bank_Tasvir-4f2527f2cdeb899e807eeebc28676e34a11a20b1/tests').Path
+          Set-Location 'Bank_Tasvir-windows-v1.2.5/BankTasvir'
+          $env:ATLAS_FRESH_RUNNER = '${{ runner.environment }}'
+          & .\runtime\python.exe -I -B -u (Join-Path $env:RUNNER_TEMP 'entry-check.py') (Join-Path $tests 'windows_launch.py')
+          if ($LASTEXITCODE -ne 0) { throw 'Failed windows_launch.py' }
+      - name: Exercise three Atlas Dream themes and save a project
+        timeout-minutes: 5
+        if: ${{ !cancelled() && steps.distribution.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PROJ_NETWORK = 'OFF'
+          $env:BANK_SOFTWARE = '1'
+          $tests = (Resolve-Path 'Bank_Tasvir-4f2527f2cdeb899e807eeebc28676e34a11a20b1/tests').Path
+          Set-Location 'Bank_Tasvir-windows-v1.2.5/BankTasvir'
+          $env:ATLAS_FRESH_RUNNER = '${{ runner.environment }}'
+          & .\runtime\python.exe -I -B -u (Join-Path $env:RUNNER_TEMP 'entry-check.py') (Join-Path $tests 'windows_atlas.py')
+          if ($LASTEXITCODE -ne 0) { throw 'Failed windows_atlas.py' }
+      - name: Check existing Qt workshop, file preservation and tiles
+        timeout-minutes: 5
+        if: ${{ !cancelled() && steps.distribution.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PROJ_NETWORK = 'OFF'
+          $env:BANK_SOFTWARE = '1'
+          $tests = (Resolve-Path 'Bank_Tasvir-4f2527f2cdeb899e807eeebc28676e34a11a20b1/tests').Path
+          Set-Location 'Bank_Tasvir-windows-v1.2.5/BankTasvir'
+          $env:ATLAS_FRESH_RUNNER = '${{ runner.environment }}'
+          & .\runtime\python.exe -I -B -u (Join-Path $env:RUNNER_TEMP 'entry-check.py') (Join-Path $tests 'windows_workshop.py')
+          if ($LASTEXITCODE -ne 0) { throw 'Failed windows_workshop.py' }
+      - name: Install, launch the installed copy and uninstall in an unused profile
+        timeout-minutes: 8
+        if: ${{ !cancelled() && steps.distribution.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PROJ_NETWORK = 'OFF'
+          $env:BANK_SOFTWARE = '1'
+          $tests = (Resolve-Path 'Bank_Tasvir-4f2527f2cdeb899e807eeebc28676e34a11a20b1/tests').Path
+          Set-Location 'Bank_Tasvir-windows-v1.2.5/BankTasvir'
+          $env:ATLAS_FRESH_RUNNER = '${{ runner.environment }}'
+          & .\runtime\python.exe -I -B -u (Join-Path $env:RUNNER_TEMP 'entry-check.py') (Join-Path $tests 'windows_setup.py')
+          if ($LASTEXITCODE -ne 0) { throw 'Failed windows_setup.py' }
