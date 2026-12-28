@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import math
+import secrets
 import tempfile
 import threading
 from collections import OrderedDict
@@ -24,12 +25,13 @@ from rasterio.warp import reproject, transform_bounds
 from rasterio.windows import Window
 
 from .geo import DATA
-from .safety import OPTIONS, TIFF_EXTENSIONS, check_wkt, open_tiff, regular_file
+from .safety import (OPTIONS, TIFF_EXTENSIONS, JP2_EXTENSIONS, check_wkt, directory as map_directory,
+                     local_path, open_raster, open_tiff, regular_file)
 
 WORLD = (-180., -90., 180., 90.)
-DRIVERS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP",
-           ".jp2": "JP2OpenJPEG", ".j2k": "JP2OpenJPEG"}
-FORMATS = TIFF_EXTENSIONS | DRIVERS.keys() | {".mbtiles"}
+DRIVERS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP"}
+FORMATS = TIFF_EXTENSIONS | JP2_EXTENSIONS | DRIVERS.keys() | {".mbtiles", ".pmtiles", ".gpkg", ".ecw"}
+INVALID_OPTIONS = "نوع ردیف، لایه یا محدوده با قالب این نقشه سازگار نیست."
 MISSING = "فایل نقشه در دسترس نیست یا تغییر کرده است. آن را دوباره انتخاب کنید."
 NO_CRS = "مختصات تصویر مشخص نیست. فایل زمین‌مرجع یا محدودهٔ دقیق WGS 84 لازم است."
 TOO_BIG = "برای نمایش این نقشهٔ بزرگ، یک GeoTIFF کاشی‌بندی‌شده با سطوح کاهش وضوح انتخاب کنید."
@@ -54,8 +56,8 @@ def intersection(a, b):
         return left, bottom, right, top
 
 
-def identity(path):
-    st = regular_file(path).stat()
+def identity(path, folder=False):
+    st = (map_directory(path) if folder else regular_file(path)).stat()
     return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
 
 
@@ -109,6 +111,10 @@ def open_image(path):
             yield ds
     elif path.suffix.lower() in TIFF_EXTENSIONS:
         with open_tiff(path) as ds:
+            yield ds
+    elif path.suffix.lower() in JP2_EXTENSIONS | {".ecw"}:
+        # Use the same bounded, isolated, local-only wavelet stream as the catalog.
+        with open_raster(path) as ds:
             yield ds
     else:
         driver = DRIVERS[path.suffix.lower()]
@@ -229,7 +235,8 @@ class Basemap:
             with regular_file(self.config).open("rb") as handle:
                 saved = json.loads(handle.read(16385))
             if saved:
-                self.source = self._source(saved["path"], saved.get("bounds"))
+                self.source = self._source(saved["path"], saved.get("bounds"), saved.get("scheme", "auto"),
+                                            saved.get("layer"), saved.get("ecw_confirmed", False))
         except FileNotFoundError:
             self.error = MISSING if self.config.exists() else ""
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RasterioError, RecursionError, OverflowError):
@@ -241,7 +248,10 @@ class Basemap:
                 self.error = MISSING
 
     @staticmethod
-    def _source(value, bounds):
+    def _source(value, bounds, scheme="auto", layer=None, ecw_confirmed=False):
+        if (scheme not in ("auto", "xyz", "tms") or not (layer is None or isinstance(layer, str))
+                or type(ecw_confirmed) is not bool):
+            raise ValueError(INVALID_OPTIONS)
         if not isinstance(value, (str, Path)) or len(str(value)) > 4096:
             raise ValueError(MISSING)
         if bounds is not None:
@@ -253,33 +263,72 @@ class Basemap:
                 value = DATA / "satellite.tif.001"
             if not value.is_file():
                 value, bounds = DATA / "bmng.jpg", WORLD
-        path = regular_file(value, suffixes=FORMATS if custom else ())
-        stamp = identity(path)
-        if path.suffix.lower() == ".mbtiles":
+        path = local_path(value)
+        folder = False
+        if custom:
+            try:
+                map_directory(path)
+                folder = True
+            except ValueError:
+                regular_file(path, suffixes=FORMATS)
+        stamp = identity(path, folder)
+        suffix = path.suffix.lower()
+        if ((layer and (folder or suffix != ".gpkg")) or
+                (not folder and scheme != "auto" and suffix != ".mbtiles") or
+                (not folder and bounds is not None and suffix in {".mbtiles", ".gpkg", ".pmtiles"})):
+            raise ValueError(INVALID_OPTIONS)
+        if folder:
+            from .tile_folder import Folder
+            source = Folder(path, scheme, bounds)
+        elif suffix == ".mbtiles":
             from .mbtiles import Tiles
-            source = Tiles(path)
+            source = Tiles(path, scheme)
+        elif suffix == ".gpkg":
+            from .tile_gpkg import GeoPackage
+            source = GeoPackage(path, layer)
+        elif suffix == ".pmtiles":
+            from .tile_pm import PMTiles
+            source = PMTiles(path)
         else:
+            if suffix == ".ecw":
+                from .wavelet import formats
+                caps = formats()
+                if not caps["ecw"]:
+                    raise ValueError(caps["ecw_help"])
+                if not ecw_confirmed:
+                    raise ValueError("مجوز خواندن محلی نقشهٔ ECW را تأیید کنید.")
             source = Raster(path, bounds)
-        if identity(path) != stamp:
+        if identity(path, folder) != stamp:
             raise ValueError(MISSING)
-        source.custom, source.stamp = custom, stamp
-        source.key = hashlib.sha256(repr((path, stamp, source.bounds)).encode()).hexdigest()[:24]
+        source.custom, source.stamp, source.folder = custom, stamp, folder
+        # A reselected directory can contain changed descendants without a
+        # changed root mtime. Never reuse the previous browser cache in that case.
+        token = secrets.token_hex(8) if folder else ""
+        fingerprint = (path, stamp, source.bounds, scheme, layer, token)
+        source.key = hashlib.sha256(repr(fingerprint).encode()).hexdigest()[:24]
         return source
 
     def info(self):
         source = self.source
-        return dict(key=source.key if source else "", custom=bool(source and source.custom),
+        extra = {}
+        if isinstance(source, Raster):
+            extra = dict(crs=source.crs.to_string(), overviews=source.levels)
+        elif source:
+            extra = source.info()
+        return dict(key=source.key if source else "", custom=bool(source and source.custom), **extra,
                     name=source.path.name if source and source.custom else "Blue Marble",
                     kind=source.kind if source else "", bounds=list(source.bounds if source else WORLD),
                     available=bool(source), error=self.error,
                     attribution=NASA if source and not source.custom else "")
 
-    def select(self, path, bounds=None):
+    def select(self, path, bounds=None, scheme="auto", layer=None, ecw_confirmed=False):
         try:
-            source = self._source(path, bounds)
+            source = self._source(path, bounds, scheme, layer, ecw_confirmed)
         except (OSError, RasterioError, OverflowError, TypeError) as exc:
             raise ValueError(MISSING) from exc
-        data = json.dumps({"path": str(source.path), "bounds": bounds} if source.custom else None,
+        settings = dict(path=str(source.path), bounds=bounds, scheme=scheme, layer=layer,
+                        ecw_confirmed=ecw_confirmed and source.path.suffix.lower()==".ecw")
+        data = json.dumps(settings if source.custom else None,
                           ensure_ascii=False, allow_nan=False)
         with self.lock:
             with tempfile.NamedTemporaryFile(dir=self.config.parent, delete=False) as temp:
@@ -293,13 +342,18 @@ class Basemap:
             self.cache.clear()
             return self.info()
 
+    @staticmethod
+    def tile_layers(value):
+        from .tile_gpkg import layers
+        return layers(regular_file(value, suffixes={".gpkg"}))
+
     def render(self, bounds, width, height, stop, *, key=None):
         if not (0 < width <= 4096 and 0 < height <= 4096 and width*height <= MAX_FRAME):
             raise ValueError(TOO_BIG)
         source = self.source
         if not source or stop.is_set():
             return None
-        if (key is not None and source.key != key) or identity(source.path) != source.stamp:
+        if (key is not None and source.key != key) or identity(source.path, source.folder) != source.stamp:
             raise ValueError(MISSING)
         with self.workers, rasterio.Env(**OPTIONS):
             return source.render(extent(bounds), width, height, stop)
