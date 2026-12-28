@@ -1,0 +1,95 @@
+name: Verify and publish Bank Tasvir v1.2.5
+on:
+  push:
+    branches: ["release/v1.2.5"]
+permissions: {}
+concurrency: bank-tasvir-publication-v1.2.5
+jobs:
+  verify:
+    if: github.repository == 'davidkordmir-source/Bank_Tasvir'
+    runs-on: windows-latest
+    timeout-minutes: 24
+    steps:
+      - name: Fetch and verify the complete x64 distribution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          curl.exe -fsSL --retry 3 -o package.zip "https://github.com/davidkordmir-source/Bank_Tasvir/archive/refs/heads/windows-v1.2.5.zip"
+          if ($LASTEXITCODE -ne 0) { throw "Download failed" }
+          if ((Get-FileHash package.zip -Algorithm SHA256).Hash -ne '510f28540ea12f17e76e3df95ad03b1a1eb1c12d1cab79a722868e224514bad0') { throw 'Checksum mismatch' }
+          curl.exe -fsSL --retry 3 -o source.zip "https://github.com/davidkordmir-source/Bank_Tasvir/archive/4f2527f2cdeb899e807eeebc28676e34a11a20b1.zip"
+          if ($LASTEXITCODE -ne 0) { throw "Test source download failed" }
+          tar.exe -xf package.zip
+          if ($LASTEXITCODE -ne 0) { throw "Package extraction failed" }
+          tar.exe -xf source.zip "Bank_Tasvir-4f2527f2cdeb899e807eeebc28676e34a11a20b1/tests"
+          if ($LASTEXITCODE -ne 0) { throw "Test extraction failed" }
+      - name: Test per-user setup, installed and portable launch, x64 Qt and Atlas Dream
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PROJ_NETWORK = 'OFF'
+          $env:BANK_SOFTWARE = '1'
+          $tests = (Resolve-Path 'Bank_Tasvir-4f2527f2cdeb899e807eeebc28676e34a11a20b1/tests').Path
+          Set-Location 'Bank_Tasvir-windows-v1.2.5/BankTasvir'
+          $env:ATLAS_FRESH_RUNNER = '${{ runner.environment }}'
+          foreach ($check in 'windows_setup.py','windows_launch.py','windows_workshop.py','windows_atlas.py') {
+            & .\runtime\python.exe -I -B (Join-Path $tests $check)
+            if ($LASTEXITCODE -ne 0) { throw "Failed $check" }
+          }
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    steps:
+      - name: Check release base, exact commits and package digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote='https://github.com/davidkordmir-source/Bank_Tasvir.git'
+          git ls-remote --heads --tags "$remote" > remote-refs.txt
+          test "$(awk '$2=="refs/tags/v1.2.4"{print $1}' remote-refs.txt)" = "847ec038b8f4abfe65e280be7857a47650a38173"
+          test "$(awk '$2=="refs/heads/feature/atlas-dream-v1.2.5"{print $1}' remote-refs.txt)" = "4f2527f2cdeb899e807eeebc28676e34a11a20b1"
+          test "$(awk '$2=="refs/heads/windows-v1.2.5"{print $1}' remote-refs.txt)" = "70bb2e300713ae267e8b1fcd89cc0afe8cc248f6"
+          test -z "$(awk '$2=="refs/tags/v1.2.5"{print $1}' remote-refs.txt)"
+          curl -fsSL --retry 3 -o BankTasvir-v1.2.5-Windows-x64.zip "https://github.com/davidkordmir-source/Bank_Tasvir/archive/refs/heads/windows-v1.2.5.zip"
+          echo "510f28540ea12f17e76e3df95ad03b1a1eb1c12d1cab79a722868e224514bad0  BankTasvir-v1.2.5-Windows-x64.zip" | sha256sum --check
+          cat > notes.md <<'BANK_RELEASE_NOTES'
+          ## بانک تصویر 1.2.5 برای ویندوز x64 · Atlas Dream
+          
+          **[دانلود مستقیم بستهٔ کامل نصب و اجرای قابل‌حمل](https://github.com/davidkordmir-source/Bank_Tasvir/releases/download/v1.2.5/BankTasvir-v1.2.5-Windows-x64.zip)** · [نسخهٔ همان شاخه در GitHub](https://github.com/davidkordmir-source/Bank_Tasvir/archive/refs/heads/windows-v1.2.5.zip)
+          
+          برنامه را ببندید و از پوشهٔ `%LOCALAPPDATA%\BankTasvir` پشتیبان بگیرید. کل ZIP را در مسیری کوتاه استخراج کنید. در پوشهٔ `BankTasvir` برای نصب در حساب فعلی `Setup-BankTasvir.exe` یا برای اجرای قابل‌حمل `BankTasvir.exe` را باز کنید. اجرای برنامه و نقشهٔ همراه آفلاین است. برای نصب از فایل کامل بالا استفاده کنید. دو پیوند Source code برای دریافت کد برنامه هستند.
+          
+          ```text
+          SHA-256  510f28540ea12f17e76e3df95ad03b1a1eb1c12d1cab79a722868e224514bad0
+          ```
+          
+          ### تغییرات رابط دسکتاپ و مرورگر محلی
+          
+          - **نقشه و آرشیو** با پنل‌های شناور، ابزارهای متناسب با فضای پنجره و حالت تمرکز تمام‌صفحه. با `Ctrl+Shift+F` وارد تمرکز شوید. دکمهٔ بازگشت یا `Esc` نمای قبلی را برمی‌گرداند.
+          - **گالری سینمایی** با قاب‌های عریض، شمارهٔ عکس و گذار کوتاه به نمایشگر بزرگ. در دسکتاپ `Ctrl+G` و در مرورگر `Alt+G` را بزنید. جلوه‌ها فقط برای رابط کاربری‌اند و رنگ یا دادهٔ تصویر تغییر نمی‌کند.
+          - **شب قطبی، آبی اقیانوسی و مروارید روشن** با قاب‌بندی، فاصله، کنتراست و چیدمان متناسب. در «ظاهر و حرکت» کاهش حرکت یا حالت کم‌مصرف را انتخاب کنید. تنظیم کاهش حرکت سیستم نیز رعایت می‌شود.
+          - **فرمان سریع فارسی** با `Ctrl+K` و آیکون‌های اختصاصی. در برگهٔ «میان‌برها» می‌توانید ترکیب‌ها را عوض کنید، کلیدی را آزاد کنید یا همه را به پیش‌فرض برگردانید. ترکیب‌های متداخل پیش از ذخیره مشخص می‌شوند.
+          
+          [تصاویر هر سه تم و نتایج آزمون](https://github.com/davidkordmir-source/Bank_Tasvir/blob/4f2527f2cdeb899e807eeebc28676e34a11a20b1/docs/archive-1.2.5/README.md) · [دسکتاپ](https://github.com/davidkordmir-source/Bank_Tasvir/blob/4f2527f2cdeb899e807eeebc28676e34a11a20b1/docs/archive-1.2.5/qt-graphite.jpg) · [نقشهٔ مرورگر](https://github.com/davidkordmir-source/Bank_Tasvir/blob/4f2527f2cdeb899e807eeebc28676e34a11a20b1/docs/archive-1.2.5/web-map.jpg) · [گالری](https://github.com/davidkordmir-source/Bank_Tasvir/blob/4f2527f2cdeb899e807eeebc28676e34a11a20b1/docs/archive-1.2.5/web-cinema.jpg)
+          
+          ### ارتقا و آزمون
+          
+          این نسخه بر پایهٔ [نسخهٔ ۱٫۲٫۴](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v1.2.4) ساخته شده و مدیر پروژه‌ها و شناسنامهٔ پردازش را نگه می‌دارد. ساختار کاتالوگ از ۱٫۲٫۴ تغییری نکرده است. تنظیمات قبلی دسکتاپ حفظ می‌شود و تنظیمات مرورگر در همان نمایهٔ محلی، جدا از دسکتاپ ذخیره می‌شود.
+          
+          ۲۵۰ آزمون خودکار و ۴۲ اجرای اصلی رابط و مقیاس نمایش گذشت. آزمون‌های تکمیلی شامل راه‌اندازی واقعی Qt، مقیاس نمایش ۱۰۰ تا ۲۰۰ درصد، Chromium آفلاین، قطع اتصال، بازیابی، حفظ هش اصل فایل‌ها، کنتراست متن، نمایش پیکسل‌های اصلی و مرور یک میلیون ردیف مصنوعی بود. هر ۲٬۹۵۲ فایل بسته با نسخهٔ ساخته‌شده مقایسه شد.
+          
+          نصب و حذف بی‌صدا در حساب آزمایشی، حفظ پوشهٔ داده، اجرای نصب‌شده و قابل‌حمل، خروج پاک، تم‌ها، میان‌برها، ذخیرهٔ پروژه و کارگاه روی ویندوز x64 در GitHub Actions آزموده شدند. مراحل تعاملی نصب روی رایانهٔ شخصی، GPU فیزیکی، درایور اختیاری ECW و همهٔ مرورگرها ارزیابی نشده‌اند.
+          
+          [کد منبع](https://github.com/davidkordmir-source/Bank_Tasvir/commit/4f2527f2cdeb899e807eeebc28676e34a11a20b1) · [محتوای بسته](https://github.com/davidkordmir-source/Bank_Tasvir/commit/70bb2e300713ae267e8b1fcd89cc0afe8cc248f6)
+          BANK_RELEASE_NOTES
+      - name: Create the new tag, release and Windows asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/davidkordmir-source/Bank_Tasvir/releases/latest --jq .tag_name)" = "v1.2.4"
+          gh release create v1.2.5 BankTasvir-v1.2.5-Windows-x64.zip --repo davidkordmir-source/Bank_Tasvir --target 4f2527f2cdeb899e807eeebc28676e34a11a20b1 --title "بانک تصویر 1.2.5 | Atlas Dream" --notes-file notes.md
