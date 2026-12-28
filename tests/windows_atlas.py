@@ -49,6 +49,11 @@ def exercise(base):
             d.themes[key].click()
             d.save.click()
             wait(lambda:w.commands.dialog is None and w.theme.key==key,"theme")
+            if key=="ocean":
+                assert w.settings.value("theme") in ("graphite","ice")
+                assert w.settings.value("atlas/oceanBase")==w.settings.value("theme")
+            else:
+                assert not w.settings.contains("atlas/oceanBase")
             for width,height in ((800,455),(1280,720)):
                 w.resize(width,height)
                 QApplication.processEvents()
@@ -66,9 +71,10 @@ def exercise(base):
         p=w.projects_dialog
         p.title.setText("بهار")
         p.current_btn.click()
-        assert p.items.count()==1
+        assert p.items.count()==1,p.status.text()
         p.save_btn.click()
-        wait(lambda:not p.busy and p.document and p.document.get("revision")==1,"save project")
+        wait(lambda:not p.busy,"save project")
+        assert p.document and p.document.get("revision")==1,p.status.text()
         p.close()
         w.focus_btn.click()
         wait(lambda:w.focusing and w.focus_back.isVisible(),"focus")
@@ -95,6 +101,9 @@ def exercise(base):
         print("PASS Windows Atlas Dream: three themes, compact header, filmstrip, icons, Persian palette, "
               "project save, focus, reduced motion, shortcut conflicts, persistence and input hashes",flush=True)
     finally:
+        if w.projects_dialog:
+            # Keep failures in this disposable test out of the unsaved-changes dialog.
+            w.projects_dialog.dirty=False
         w.close()
         QApplication.processEvents()
 

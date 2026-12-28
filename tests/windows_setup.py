@@ -39,6 +39,7 @@ def run():
     assert (installed/"Uninstall.exe").is_file()
     checked=0
     for relative in ("BankTasvir.exe","runtime/python.exe","bank/__init__.py","bank/data/atlas-dream.json",
+                     "bank/projects.py","bank/native_projects.py","bank/project_file.py","bank/provenance.py",
                      "bank/web/index.html","bank/data/satellite.tif.001","bank/data/satellite.tif.006"):
         assert digest(installed/relative)==digest(source/relative),relative
         checked+=1

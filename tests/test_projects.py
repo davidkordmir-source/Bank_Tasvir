@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -30,6 +31,48 @@ def index(scanner, folder):
 
 def ref(project):
     return dict(id=project["id"], revision=project["revision"])
+
+
+class FingerprintTest(unittest.TestCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "هش.tif"
+        self.path.write_bytes(b"synthetic raster bytes")
+        self.before = digest(self.path)
+        self.stop = threading.Event()
+        info = self.path.stat()
+        self.path_info = dict(st_dev=info.st_dev, st_ino=info.st_ino or 321, st_size=info.st_size,
+                              st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns)
+        self.open_info = dict(self.path_info, st_ctime_ns=info.st_ctime_ns + 49_602_800)
+
+    def simulate(self, *, windows=True, path_change=None, handle_change=None, opened=None):
+        fd = self.open_info if opened is None else opened
+        path_stats = [SimpleNamespace(**entry) for entry in (self.path_info, self.path_info | (path_change or {}))]
+        handle_stats = [SimpleNamespace(**entry) for entry in (fd, fd | (handle_change or {}))]
+        with (patch.object(projects, "WINDOWS", windows),
+              patch.object(Path, "stat", side_effect=path_stats),
+              patch.object(projects.os, "fstat", side_effect=handle_stats)):
+            return projects.read_hash(self.path, self.stop)
+
+    def test_windows_path_and_handle_can_have_different_stable_ctimes(self):
+        self.assertEqual(self.simulate(), self.before)
+        with self.assertRaises(ValueError):
+            self.simulate(windows=False)
+        self.path_info["st_ino"] = self.open_info["st_ino"] = 0
+        with self.assertRaises(ValueError):
+            self.simulate()
+
+    def test_reject_different_file_or_metadata_on_open(self):
+        for key in ("st_dev", "st_ino", "st_size", "st_mtime_ns"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.simulate(opened=self.open_info | {key:self.open_info[key] + 1})
+
+    def test_reject_path_or_handle_changed_during_hash(self):
+        for key in self.path_info:
+            with self.subTest(key=key, source="path"), self.assertRaises(ValueError):
+                self.simulate(path_change={key:self.path_info[key] + 1})
+            with self.subTest(key=key, source="handle"), self.assertRaises(ValueError):
+                self.simulate(handle_change={key:self.open_info[key] + 1})
+        self.assertEqual(digest(self.path), self.before)
 
 
 class ProjectTest(unittest.TestCase):

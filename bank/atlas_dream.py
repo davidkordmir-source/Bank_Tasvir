@@ -53,6 +53,14 @@ def theme_key(value):
     return value if isinstance(value, str) and value in THEMES else "graphite"
 
 
+def desktop_theme(previous, ocean_base):
+    # Versions through 1.2.4 rewrite unrecognised keys on startup. A legacy
+    # theme changed deliberately in the older app must still take precedence.
+    if previous in ("graphite", "ice") and previous == ocean_base:
+        return "ocean"
+    return theme_key(previous)
+
+
 def validate(value):
     if (not isinstance(value, dict) or set(value) != {"version", "theme", "reduced", "economy", "keys"}
             or type(value["version"]) is not int or value["version"] != DESIGN["version"]

@@ -57,6 +57,15 @@ class DesignTest(unittest.TestCase):
         for name in ("",None,False,{},["ice"],"external.invalid"):
             self.assertEqual(dream.theme_key(name),"graphite")
 
+    def test_desktop_ocean_survives_old_launch_and_respects_new_legacy_choice(self):
+        for old, other in (("ice", "graphite"), ("graphite", "ice")):
+            self.assertEqual(dream.desktop_theme(old, None), old)
+            self.assertEqual(dream.desktop_theme(old, old), "ocean")
+            self.assertEqual(dream.desktop_theme(other, old), other)
+            self.assertEqual(dream.desktop_theme(old, [old]), old)
+        self.assertEqual(dream.desktop_theme("ocean", None), "ocean")
+        self.assertEqual(dream.desktop_theme("broken", "broken"), "graphite")
+
     def test_assign_disable_swap_and_restore(self):
         for kind in ("web","native"):
             d=dream.defaults(kind)

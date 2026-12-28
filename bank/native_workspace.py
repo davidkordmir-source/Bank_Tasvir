@@ -37,7 +37,7 @@ from .geo import DATA
 from .native_basemap import BasemapControls
 from .native_gallery import TEAL, Cards, Gallery, fa, icon, tooltip
 from .native_map import Map
-from .atlas_dream import theme_key
+from .atlas_dream import desktop_theme, theme_key
 from .native_theme import THEMES, apply
 from .native_ui import Worker
 from .safety import IMAGE_EXTENSIONS, JP2_EXTENSIONS, TIFF_EXTENSIONS, local_output
@@ -352,7 +352,8 @@ class Workspace(BasemapControls):
         self.compact = None
         self.shortcuts()
         self.update_basemap(self.map.basemap.info())
-        self.set_theme(self.settings.value("theme", "graphite"))
+        self.set_theme(desktop_theme(self.settings.value("theme", "graphite"),
+                                     self.settings.value("atlas/oceanBase")))
         self.sync_actions()
 
     def floating(self, margin, name="floatBox"):
@@ -442,7 +443,14 @@ class Workspace(BasemapControls):
 
     def set_theme(self, key):
         key = theme_key(key)
-        self.settings.setValue("theme", key)
+        if key == "ocean":
+            # Keep the last compatible choice readable by the two-theme app.
+            previous = "ice" if self.settings.value("theme") == "ice" else "graphite"
+            self.settings.setValue("theme", previous)
+            self.settings.setValue("atlas/oceanBase", previous)
+        else:
+            self.settings.remove("atlas/oceanBase")
+            self.settings.setValue("theme", key)
         self.theme = c = THEMES[key]
         self.map.highlight, self.map.surface, self.map.ink = c.accent, c.surface, c.ink
         apply(QApplication.instance(), c, self.economy)

@@ -59,6 +59,7 @@ def check(browser, base):
         page.get_by_title("نقشه‌های آفلاین",exact=True).click()
         expect(province).to_have_attribute("aria-pressed","false")
         expect(country).to_have_attribute("aria-pressed","true")
+        page.goto("about:blank",wait_until="networkidle")
         page.unroute_all(behavior="wait")
         print("PASS offline Chromium main.py, actual canvas, independent toggles, label zoom, reload")
 
