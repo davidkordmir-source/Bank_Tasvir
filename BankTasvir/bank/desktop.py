@@ -70,6 +70,7 @@ class Window(RegionControls, Workspace, QMainWindow):
         self.pair = []
         self.items = []
         self.studio = None
+        self.workbench = None
         self.build_workspace()
         self.reload()
         self.scanner.watch()
@@ -95,6 +96,12 @@ class Window(RegionControls, Workspace, QMainWindow):
         )
         dialog.exec()
         dialog.deleteLater()
+
+    def open_workbench(self):
+        from .native_workbench import Workbench
+        if self.workbench is None:
+            self.workbench = Workbench(self)
+        self.workbench.present()
 
     def open_studio(self):
         from .native_studio import Studio
@@ -727,6 +734,8 @@ class Window(RegionControls, Workspace, QMainWindow):
         if self.studio and not self.studio.close():
             event.ignore()
             return
+        if self.workbench:
+            self.workbench.close()
         self.settings.setValue("sidebar", not self.panel.isHidden())
         self.settings.setValue("gallery", self.film.isChecked())
         self.settings.sync()

@@ -155,10 +155,12 @@ class Workspace(BasemapControls):
         self.image_btn.setToolTip("نمایش TIFF انتخابی روی نقشه  •  Ctrl+I")
         self.studio_btn = action("استودیوی آرشیو", "Grid2X2", self.open_studio,
                                  "استودیوی آرشیو  •  Ctrl+Shift+G", "mode")
+        self.workbench_btn = action("کارگاه", "PanelRight", self.open_workbench,
+                                    "کارگاه پردازش و پشتیبان‌گیری  •  Ctrl+Shift+W", "mode")
         self.globe_btn = action("کرهٔ سه‌بعدی", "Earth", self.open_globe, kind="mode")
         self.cartography_btn = action("کارتوگرافی", "Layers", self.open_cartography, kind="mode")
         self.mode_titles = {b: b.text() for b in (
-            self.base_btn, self.image_btn, self.compare_btn, self.studio_btn,
+            self.base_btn, self.image_btn, self.compare_btn, self.studio_btn, self.workbench_btn,
             self.globe_btn, self.cartography_btn)}
         row(modes, *self.mode_titles, spacing=3)
         self.offline, offline = page(spacing=0)
@@ -680,6 +682,7 @@ class Workspace(BasemapControls):
             ("Ctrl+B", self.toggle_panel),
             ("Ctrl+G", self.film.click),
             ("Ctrl+Shift+G", self.open_studio),
+            ("Ctrl+Shift+W", self.open_workbench),
             ("Ctrl+Return", self.compare_flow),
             ("F1", self.help),
             ("F11", self.fullscreen),
@@ -870,11 +873,11 @@ class Workspace(BasemapControls):
         self.subtitle.setVisible(not compact)
         self.offline.setGeometry(gap, 0, 210, bar_h)
         # Keep all tools reachable at the desktop minimum size.
-        narrow = w < 1120
+        narrow = w < 1260
         for btn, title in self.mode_titles.items():
-            btn.setText(title if not narrow or btn is self.studio_btn else "")
+            btn.setText(title if not narrow or btn is self.workbench_btn or (w >= 940 and btn is self.studio_btn) else "")
             btn.setMinimumWidth(0 if btn.text() else 37)
-        mode_width = min(w - 462, 466 if narrow else 710)
+        mode_width = min(w - 450, 520 if narrow else 844)
         self.modes.setGeometry((w - mode_width) // 2, (bar_h - 42) // 2, mode_width, 42)
         self.ribbon.setGeometry(0, h - footer, w, footer)
         self.scale_text.setVisible(w >= 980)

@@ -1,4 +1,4 @@
-# Global display layer for Bank Tasvir 0.15.0
+# Global display layer for Bank Tasvir 0.16.0
 
 Credit to NASA Earth Observatory, Blue Marble Next Generation, Reto Stöckli
 (NASA GSFC) and the MODIS team. The August 2004 composite includes shaded

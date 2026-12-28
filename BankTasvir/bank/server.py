@@ -212,7 +212,7 @@ class Handler(BaseHTTPRequestHandler):
                     or ("Origin" in self.headers and self.headers.get_content_type() != "application/json")):
                 return self.send_error(400)
             length = int(self.headers["Content-Length"])
-            limit = 2**20 if path == "/api/project" else 65536
+            limit = 2**20 if path in ("/api/project","/api/layouts") else 65536
             if self.headers.get("X-Bank-Tasvir") != "1":
                 return self.send_error(403)
             if path == "/api/shape":
@@ -238,6 +238,23 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
                 raise ValueError("درخواست نامعتبر است.")
+            if path == "/api/batch":
+                return self.json(self.server.scanner.batch.request(body))
+            if path == "/api/maintenance":
+                return self.json(self.server.scanner.maintenance.request(body))
+            if path == "/api/layouts":
+                from . import recovery
+                with catalog.connection(self.server.database) as db:
+                    result = recovery.layouts(db,"web",body)
+                return self.json(result)
+            if path in ("/api/calculator","/api/mosaic"):
+                from . import calculator,mosaic
+                with self.server.previews.workers, catalog.connection(self.server.database) as db:
+                    if path == "/api/calculator":
+                        data = calculator.inspect(db,body)
+                    else:
+                        data = mosaic.render(db,body,offline=self.server.scanner.snapshot()["offline"])
+                return self.json(data)
             if path == "/api/landscape":
                 from . import landscape
                 with catalog.connection(self.server.database) as db, self.server.previews.workers:
@@ -294,6 +311,12 @@ class Handler(BaseHTTPRequestHandler):
             is_json = name.endswith(".json")
             return self.send(self.server.tiles.read(name), "application/json" if is_json else "image/webp",
                              cache=True, compressed=is_json)
+        if path == "/api/maintenance":
+            return self.json(self.server.scanner.maintenance.state())
+        if path == "/api/layouts":
+            from . import recovery
+            with catalog.connection(self.server.database) as db:
+                return self.json(recovery.layouts(db,"web"))
         if path == "/api/status":
             return self.json({**self.server.scanner.snapshot(), "windows": os.name == "nt"})
         if path.startswith("/api/"):
@@ -302,6 +325,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json([item for item in studio.board(db) if item["available"]])
                 if path == "/api/studio":
                     db.execute("BEGIN")
+                    if params.get("brief")=="1":
+                        rows = db.execute("SELECT id,name FROM smart_sets ORDER BY name")
+                        return self.json(dict(board=studio.board(db), collections=list(map(dict,rows))))
                     return self.json(studio.state(db,self.server.scanner))
                 if path == "/api/report":
                     with self.server.previews.workers:
