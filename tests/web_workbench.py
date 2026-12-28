@@ -60,12 +60,20 @@ def check(browser, base):
         }""")
         assert before[0] < 255 and before[3] == 255
         wb.get_by_title("بازنشانی رنگ").click()
-        with p.expect_response("**/api/mosaic") as zoom:
+        # Ignore late replies from initial sizing/filter requests. The first
+        # explicit view bounds come from the zoom action, then from the pan.
+        view=wb.locator(".wb-map")
+        expect(view).to_have_attribute("aria-busy","false")
+        def changed_view(response):
+            return response.url.endswith("/api/mosaic") and bool(response.request.post_data_json.get("bounds"))
+        with p.expect_response(changed_view) as zoom:
             wb.get_by_title("نزدیک‌تر").click()
         assert zoom.value.json()["bounds"] == [46.5, 31.375, 47.5, 32.125]
-        with p.expect_response("**/api/mosaic") as pan:
-            wb.locator(".wb-map").press("ArrowRight")
+        expect(view).to_have_attribute("aria-busy","false")
+        with p.expect_response(changed_view) as pan:
+            view.press("ArrowRight")
         assert pan.value.json()["bounds"][0] > 46.5
+        expect(view).to_have_attribute("aria-busy","false")
         print("Mosaic, ranking, filtering, display and keyboard pan/zoom passed")
         wb.get_by_title("شناور کردن پنل").first.click()
         floating = wb.locator(".wb-panel.floating")
@@ -131,6 +139,7 @@ def check(browser, base):
         expect(wb.locator(".wb-pending")).to_have_count(0)
         wb.locator(".wb-backup button").click()
         expect(wb.locator(".wb-pending")).to_be_visible()
+        p.goto("about:blank",wait_until="networkidle")
         p.unroute_all(behavior="wait")
     with launch(browser, catalog, offline_start=True) as (p, _):
         p.set_default_timeout(20000)
@@ -154,6 +163,7 @@ def check(browser, base):
         assert wb.evaluate("el=>el.scrollWidth===el.clientWidth")
         wb.get_by_title("بستن کارگاه").click()
         expect(p.locator("article")).to_have_count(12)
+        p.goto("about:blank",wait_until="networkidle")
         p.unroute_all(behavior="wait")
     assert hashes(folder) == original
     print("Offline safety backup, restore, reconnect, saved layout, mobile panels, originals passed")
