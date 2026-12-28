@@ -1,0 +1,92 @@
+name: Verify and publish Bank Tasvir v1.2.4
+on:
+  push:
+    branches: ["release/v1.2.4"]
+permissions: {}
+concurrency: bank-tasvir-publication-v1.2.4
+jobs:
+  verify:
+    if: github.repository == 'davidkordmir-source/Bank_Tasvir'
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - name: Fetch and verify the complete x64 distribution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          curl.exe -fsSL --retry 3 -o package.zip "https://github.com/davidkordmir-source/Bank_Tasvir/archive/refs/heads/windows-v1.2.4.zip"
+          if ($LASTEXITCODE -ne 0) { throw "Download failed" }
+          if ((Get-FileHash package.zip -Algorithm SHA256).Hash -ne 'e75c55b264e24d772ed797cdc03806e97f969920dc0cd7acee76533057f571e8') { throw 'Checksum mismatch' }
+          curl.exe -fsSL --retry 3 -o source.zip "https://github.com/davidkordmir-source/Bank_Tasvir/archive/847ec038b8f4abfe65e280be7857a47650a38173.zip"
+          if ($LASTEXITCODE -ne 0) { throw "Test source download failed" }
+          tar.exe -xf package.zip
+          if ($LASTEXITCODE -ne 0) { throw "Package extraction failed" }
+          tar.exe -xf source.zip "Bank_Tasvir-847ec038b8f4abfe65e280be7857a47650a38173/tests"
+          if ($LASTEXITCODE -ne 0) { throw "Test extraction failed" }
+      - name: Launch BankTasvir.exe and verify x64 Qt on synthetic files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PROJ_NETWORK = 'OFF'
+          $env:BANK_SOFTWARE = '1'
+          $tests = (Resolve-Path 'Bank_Tasvir-847ec038b8f4abfe65e280be7857a47650a38173/tests').Path
+          Set-Location 'Bank_Tasvir-windows-v1.2.4/BankTasvir'
+          foreach ($check in 'windows_launch.py','windows_workshop.py') {
+            & .\runtime\python.exe -I -B (Join-Path $tests $check)
+            if ($LASTEXITCODE -ne 0) { throw "Failed $check" }
+          }
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    steps:
+      - name: Check release base, exact commits and package digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote='https://github.com/davidkordmir-source/Bank_Tasvir.git'
+          git ls-remote --heads --tags "$remote" > remote-refs.txt
+          test "$(awk '$2=="refs/heads/feature/projects-provenance-v1.2.4"{print $1}' remote-refs.txt)" = "847ec038b8f4abfe65e280be7857a47650a38173"
+          test "$(awk '$2=="refs/heads/windows-v1.2.4"{print $1}' remote-refs.txt)" = "b39f6fd749a16787c46b208850eb495ee4b021cd"
+          test -z "$(awk '$2=="refs/tags/v1.2.4"{print $1}' remote-refs.txt)"
+          curl -fsSL --retry 3 -o BankTasvir-v1.2.4-Windows-x64.zip "https://github.com/davidkordmir-source/Bank_Tasvir/archive/refs/heads/windows-v1.2.4.zip"
+          echo "e75c55b264e24d772ed797cdc03806e97f969920dc0cd7acee76533057f571e8  BankTasvir-v1.2.4-Windows-x64.zip" | sha256sum --check
+          cat > notes.md <<'BANK_RELEASE_NOTES'
+          ## بانک تصویر 1.2.4 برای ویندوز x64
+          
+          **[دانلود مستقیم بستهٔ کامل نصب و اجرای قابل‌حمل](https://github.com/davidkordmir-source/Bank_Tasvir/releases/download/v1.2.4/BankTasvir-v1.2.4-Windows-x64.zip)** · [نسخهٔ همان شاخه در GitHub](https://github.com/davidkordmir-source/Bank_Tasvir/archive/refs/heads/windows-v1.2.4.zip)
+          
+          تمام فایل ZIP را در مسیری کوتاه استخراج کنید. در پوشهٔ `BankTasvir`، برای نصب در حساب فعلی `Setup-BankTasvir.exe` یا برای اجرای قابل‌حمل `BankTasvir.exe` را باز کنید. اجرای برنامه به اینترنت نیاز ندارد. فایل‌های «Source code» فقط کد هستند و برنامهٔ آمادهٔ ویندوز را ندارند.
+          
+          ```text
+          SHA-256  e75c55b264e24d772ed797cdc03806e97f969920dc0cd7acee76533057f571e8
+          ```
+          
+          ### تغییرات
+          
+          - **مدیر پروژه‌ها** با `Ctrl+Shift+P` در دسکتاپ و «پروژه‌ها» در مرورگر محلی. انتخاب مستقل از آرشیو، مجموعهٔ هوشمند یا میز کار، تنظیم لایه‌ها، یادداشت و خروجی‌های مرتبط.
+          - **جابه‌جایی پروژه** با پروندهٔ سبک یا پوشهٔ تصاویر منتخب. پیش‌نمایش، بررسی منابع گمشده، تأیید هش تصاویر و فایل‌های جانبی و اتصال دوباره بدون بازنویسی اصل.
+          - **شناسنامه پردازش تصاویر** با `Ctrl+Shift+H` و از کارگاه مرورگر. سابقهٔ محلی ورودی و خروجی، ابزار و نسخه، زمان و وضعیت، هش‌ها و گزارش‌های موجود، منشأ هم‌هش و تکرار تأییدشدهٔ تنظیمات بدون اجرای کار.
+          
+          ثبت سابقه از زمان ارتقا شروع می‌شود. در نسخهٔ مرورگر، تحویل محصول برای دانلود به معنی تأیید ذخیره روی دیسک نیست. مشخصات محصولات واردشده روی مقصد تأیید نشده‌اند. نام، یادداشت و فرادادهٔ فایل‌های انتقالی را پیش از اشتراک‌گذاری بررسی کنید.
+          
+          ### ارتقا و آزمون
+          
+          این بیست‌وچهارمین انتشار، بر پایهٔ نسخهٔ ۰٫۲۰٫۰ است. پیش از ارتقا هر دو رابط را ببندید و از `%LOCALAPPDATA%\BankTasvir` پشتیبان بگیرید. برنامه پیش از تغییر ساختار کاتالوگ قدیمی یک پشتیبان محلی هم می‌سازد. پشتیبان کاتالوگ جایگزین نسخهٔ جداگانهٔ اصل فایل‌ها نیست.
+          
+          ۲۳۷ آزمون خودکار، ۴۰ اجرای رابط و مقیاس نمایش و آزمون یک میلیون رکورد مصنوعی گذشت. آزمون‌های Qt بدون نمایشگر و Chromium آفلاین از ورودی اصلی برنامه، انتقال، بازیابی، قطع اتصال، ورودی نامعتبر و حفظ اصل تصویر را پوشش دادند. ۲۹۴۹ فایل ZIP، نسخه و معماری میزبان، نقشهٔ آفلاین و هش‌های نصب‌کننده بررسی شدند.
+          
+          اجرای میزبان، خروج پاک و کارگاه با باینری‌های بسته روی ویندوز x64 در GitHub Actions بررسی شد. نصب و حذف تعاملی روی رایانهٔ شخصی، درایور اختصاصی ECW و شتاب‌دهی سخت‌افزاری تأیید نشده‌اند.
+          
+          [راهنمای تصویری و آزمون‌ها](https://github.com/davidkordmir-source/Bank_Tasvir/blob/847ec038b8f4abfe65e280be7857a47650a38173/docs/archive-1.2.4/README.md) · [کد](https://github.com/davidkordmir-source/Bank_Tasvir/commit/847ec038b8f4abfe65e280be7857a47650a38173) · [محتوای بسته](https://github.com/davidkordmir-source/Bank_Tasvir/commit/b39f6fd749a16787c46b208850eb495ee4b021cd)
+          BANK_RELEASE_NOTES
+      - name: Create the new tag, release and Windows asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/davidkordmir-source/Bank_Tasvir/releases/latest --jq .tag_name)" = "v0.20.0"
+          gh release create v1.2.4 BankTasvir-v1.2.4-Windows-x64.zip --repo davidkordmir-source/Bank_Tasvir --target 847ec038b8f4abfe65e280be7857a47650a38173 --title "بانک تصویر 1.2.4 | مدیر پروژه‌ها و شناسنامه پردازش تصاویر" --notes-file notes.md
