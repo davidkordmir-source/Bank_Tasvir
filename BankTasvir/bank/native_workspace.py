@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QSettings, QSize, Qt, QTimer
-from PySide6.QtGui import QFont, QFontDatabase, QPainter, QShortcut, QWheelEvent
+from PySide6.QtGui import QFont, QFontDatabase, QPainter, QPalette, QShortcut, QWheelEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractScrollArea,
@@ -37,6 +37,7 @@ from .geo import DATA
 from .native_basemap import BasemapControls
 from .native_gallery import TEAL, Cards, Gallery, fa, icon, tooltip
 from .native_map import Map
+from .atlas_dream import theme_key
 from .native_theme import THEMES, apply
 from .native_ui import Worker
 from .safety import IMAGE_EXTENSIONS, JP2_EXTENSIONS, TIFF_EXTENSIONS, local_output
@@ -62,7 +63,7 @@ class Picker(QComboBox):
     def paintEvent(self, event):
         super().paintEvent(event)
         painter = QPainter(self)
-        icon("ChevronDown", "#aac0d5", 16).paint(painter, 6, 0, 16, self.height())
+        icon("ChevronDown", self.palette().color(QPalette.Text).name(), 16).paint(painter, 6, 0, 16, self.height())
         painter.end()
 
 
@@ -72,6 +73,10 @@ def action(text, symbol, callback, tip=None, kind="", color="#deebf8"):
     btn.colored = color == TEAL
     btn.clicked.connect(lambda: callback())
     btn.setObjectName(kind)
+    if color in ("#deebf8", TEAL):
+        palette = QApplication.palette()
+        role = QPalette.HighlightedText if kind=="primary" else QPalette.Highlight if btn.colored else QPalette.WindowText
+        color = palette.color(role).name()
     btn.setIcon(icon(symbol, color))
     btn.setIconSize(QSize(18, 18))
     btn.setToolTip(tip or text)
@@ -193,33 +198,40 @@ class Workspace(BasemapControls):
         self.base_job = Worker(self)
         self.map.show_vectors = self.settings.value("vectors", True, type=bool)
         self.map.load_boundaries(self.settings)
-        self.map.reduced_motion = self.settings.value("reducedMotion", False, type=bool)
+        self.focusing = False
+        self.motion_preference = self.settings.value("reducedMotion", False, type=bool)
+        self.economy = self.settings.value("atlas/economy", False, type=bool)
+        self.update_motion()
         self.header = QWidget(self.map)
         self.header.setObjectName("deck")
-        self.brand, head = page(spacing=0)
+        self.brand, head = page("atlasBrand", 6, 0)
         self.brand.setParent(self.header)
         self.panel_button = action("", "Compass", self.toggle_panel, "آرشیو  •  Ctrl+B", "logo")
         self.panel_button.setFixedSize(40, 40)
         self.panel_button.setIconSize(QSize(24, 24))
         box, title = page(spacing=0)
         title.addWidget(label("بانک تصویر", "brand"))
-        self.subtitle = label("آرشیو و تحلیل مکانی", "subtitle")
+        self.subtitle = label("Atlas Dream", "atlasWord")
         title.addWidget(self.subtitle)
         row(head, self.panel_button, box, spacing=12)
 
         self.modes, modes = page("switch", 4, 0)
         self.modes.setParent(self.header)
-        self.base_btn = action("نقشه", "Map", lambda: self.image_mode(False), kind="mode")
+        self.base_btn = action("نقشه", "AtlasMap", self.atlas_map, kind="mode")
+        self.archive_btn = action("آرشیو", "AtlasArchive", lambda:self.switch_tab(0), "آرشیو تصاویر  •  Alt+1", "mode")
+        self.archive_btn.setCheckable(True)
+        self.projects_btn = action("پروژه‌ها", "AtlasProjects", self.open_projects,
+                                   "مدیر پروژه‌ها  •  Ctrl+Shift+P", "mode")
         self.image_btn = action("تصویر", "Image", lambda: self.image_mode(True), kind="mode")
         self.compare_btn = action("قبل و بعد", "SquareSplitHorizontal", self.compare_flow, kind="mode")
         self.base_btn.setCheckable(True)
         self.image_btn.setCheckable(True)
         self.base_btn.setChecked(True)
-        self.base_btn.setToolTip("نقشهٔ پایه")
+        self.base_btn.setToolTip("نمای نقشه  •  Alt+0")
         self.image_btn.setToolTip("نمایش تصویر انتخابی روی نقشه  •  Ctrl+I")
-        self.studio_btn = action("استودیوی آرشیو", "Grid2X2", self.open_studio,
+        self.studio_btn = action("استودیو", "AtlasGallery", self.open_studio,
                                  "استودیوی آرشیو  •  Ctrl+Shift+G", "mode")
-        self.workbench_btn = action("کارگاه", "PanelRight", self.open_workbench,
+        self.workbench_btn = action("کارگاه", "AtlasWorkbench", self.open_workbench,
                                     "کارگاه پردازش و پشتیبان‌گیری  •  Ctrl+Shift+W", "mode")
         self.ortho_btn = action("ارتوفوتو", "Images", self.open_ortho,
                                 "تولید ارتوفوتو و موزاییک  •  Ctrl+Shift+U", "mode")
@@ -228,20 +240,24 @@ class Workspace(BasemapControls):
         self.globe_btn = action("کرهٔ سه‌بعدی", "Earth", self.open_globe, kind="mode")
         self.cartography_btn = action("کارتوگرافی", "Layers", self.open_cartography, kind="mode")
         self.mode_titles = {b: b.text() for b in (
-            self.base_btn, self.image_btn, self.compare_btn, self.studio_btn, self.workbench_btn, self.ortho_btn,
+            self.base_btn, self.archive_btn, self.projects_btn, self.studio_btn, self.workbench_btn,
+            self.image_btn, self.compare_btn, self.ortho_btn,
             self.resolution_btn, self.globe_btn, self.cartography_btn)}
         row(modes, *self.mode_titles, spacing=3)
-        self.offline, offline = page(spacing=0)
+        self.offline, offline = page("atlasActions", 5, 0)
         self.offline.setParent(self.header)
         self.live_status = flexible(label("●  آفلاین", "live"))
         self.live_status.setAlignment(Qt.AlignAbsolute | Qt.AlignLeft | Qt.AlignVCenter)
-        self.guide = action("", "CircleHelp", self.help, "راهنما  •  F1", "quiet")
-        self.theme_btn = action("", "Blend", self.choose_theme, "ظاهر  •  Ctrl+T", "quiet")
-        divider = label("", "separator")
-        divider.setFixedSize(1, 21)
-        self.projects_btn = action("", "FolderTree", self.open_projects,
-                                   "مدیر پروژه‌ها و شناسنامهٔ پردازش  •  Ctrl+Shift+P", "quiet")
-        row(offline, self.live_status, divider, self.projects_btn, self.theme_btn, self.guide, spacing=5)
+        self.guide = action("", "AtlasHelp", self.help, "راهنما  •  F1", "quiet")
+        self.theme_btn = action("", "AtlasStyle", self.choose_theme, "ظاهر و حرکت  •  Ctrl+T", "quiet")
+        self.quick_btn = action("", "AtlasCommand", lambda:self.commands.open(palette=True),
+                                "فرمان سریع  •  Ctrl+K", "atlasQuick", color=TEAL)
+        self.focus_btn = action("", "AtlasFocus", self.toggle_focus, "حالت تمرکز  •  Ctrl+Shift+F", "quiet")
+        row(offline, self.live_status, self.quick_btn, self.focus_btn, self.theme_btn, self.guide, spacing=3)
+        self.focus_exit, exit_row = self.floating(4, "atlasFocusExit")
+        self.focus_back = action("بازگشت   Esc", "AtlasBack", self.toggle_focus, "خروج از تمرکز", "quiet")
+        exit_row.addWidget(self.focus_back)
+        self.focus_exit.hide()
 
         self.panel, self.side = self.floating(12, "panel")
         self.stack = QStackedWidget()
@@ -251,10 +267,10 @@ class Workspace(BasemapControls):
         rail.setSpacing(2)
         for i, (name, symbol) in enumerate(
             [
-                ("آرشیو", "Archive"),
+                ("آرشیو", "AtlasArchive"),
                 ("لایه‌ها", "Layers"),
                 ("تحلیل", "ChartNoAxesCombined"),
-                ("عکس‌ها", "Image"),
+                ("عکس‌ها", "AtlasGallery"),
             ]
         ):
             btn = QToolButton()
@@ -286,7 +302,7 @@ class Workspace(BasemapControls):
         self.layer_page()
         self.analysis_page()
         self.map_controls()
-        self.gallery_box, film = self.floating(5)
+        self.gallery_box, film = self.floating(5,"atlasFilm")
         film.addWidget(self.gallery)
         self.ribbon, status = self.floating(0, "ribbon")
         status.setContentsMargins(17, 0, 17, 0)
@@ -352,33 +368,86 @@ class Workspace(BasemapControls):
         menu.deleteLater()
 
     def choose_theme(self):
-        menu = QMenu(self)
-        for key, c in THEMES.items():
-            choice = menu.addAction(
-                icon("Check" if self.theme == c else "Blend", self.theme.accent), c.title
-            )
-            choice.triggered.connect(lambda _, key=key: self.set_theme(key))
-        menu.addSeparator()
-        motion = menu.addAction("کاهش حرکت")
-        motion.setCheckable(True)
-        motion.setChecked(self.map.reduced_motion)
-        motion.toggled.connect(self.reduce_motion)
-        self.run_menu(menu, self.theme_btn.mapToGlobal(self.theme_btn.rect().bottomLeft()))
+        self.commands.open()
+
+    def update_motion(self):
+        from .startup import system_reduced
+        self.map.reduced_motion = self.motion_preference or self.economy or system_reduced()
+        if self.map.reduced_motion:
+            self.map.motion.stop()
+            from .native_dream import Trace
+            for transition in self.findChildren(Trace):
+                transition.dismiss()
 
     def reduce_motion(self, enabled):
-        self.map.reduced_motion = enabled
-        self.settings.setValue("reducedMotion", enabled)
-        if enabled:
-            self.map.motion.stop()
+        self.motion_preference = bool(enabled)
+        self.settings.setValue("reducedMotion", self.motion_preference)
+        self.update_motion()
+
+    def set_economy(self, enabled, refresh=True):
+        self.economy = bool(enabled)
+        self.settings.setValue("atlas/economy", self.economy)
+        self.update_motion()
+        if refresh:
+            self.set_theme(self.theme.key)
+
+    def toggle_preference(self, motion):
+        if motion:
+            self.reduce_motion(not self.motion_preference)
+        else:
+            self.set_economy(not self.economy)
+        self.feedback(("کاهش حرکت" if motion else "حالت کم‌مصرف") +
+                      (" فعال شد" if (self.motion_preference if motion else self.economy) else " غیرفعال شد"))
+
+    def atlas_map(self):
+        self.panel.hide()
+        if self.image_btn.isChecked():
+            self.image_mode(False)
+        self.adapt()
+        self.map.setFocus()
+        self.reveal(self.modes)
+
+    def reveal(self, surface):
+        from .native_dream import reveal
+        reveal(self, surface)
+
+    def toggle_focus(self):
+        if self.focusing:
+            self.focusing = False
+            for widget in self.focus_visible:
+                widget.show()
+            self.panel.setVisible(self.focus_sidebar)
+            self.raster_label.setVisible(self.map.source_row is not None)
+            self.focus_exit.hide()
+            if not self.focus_was_fullscreen and self.isFullScreen():
+                self.fullscreen()
+            self.adapt()
+            self.map.setFocus()
+            self.reveal(self.modes)
+            return
+        self.focus_was_fullscreen = self.isFullScreen()
+        self.focus_sidebar = not self.panel.isHidden()
+        widgets = (self.header, self.rail, self.zoom_box, self.area_box, self.ribbon,
+                   self.source_box, self.region_box, self.panel, self.gallery_box, self.summary, self.raster_label)
+        self.focus_visible = [w for w in widgets if not w.isHidden()]
+        self.focusing = True
+        for widget in widgets:
+            widget.hide()
+        if not self.focus_was_fullscreen:
+            self.fullscreen()
+        self.focus_exit.show()
+        self.focus_exit.raise_()
+        self.map.setFocus()
+        self.adapt()
 
     def set_theme(self, key):
-        if key not in THEMES:
-            key = "graphite"
+        key = theme_key(key)
         self.settings.setValue("theme", key)
         self.theme = c = THEMES[key]
         self.map.highlight, self.map.surface, self.map.ink = c.accent, c.surface, c.ink
-        apply(QApplication.instance(), c)
-        self.theme_btn.setToolTip("ظاهر و حرکت  •  Ctrl+T  •  " + c.title)
+        apply(QApplication.instance(), c, self.economy)
+        self.compact = None
+        self.commands.update_tips()
         for btn in self.findChildren(ActionButton):
             color = (
                 c.on_accent
@@ -391,6 +460,9 @@ class Workspace(BasemapControls):
         from .startup import brand
         if self.windowIcon().isNull():
             self.setWindowIcon(brand())
+        for tool in (self.projects_dialog, self.workbench, self.studio):
+            if tool is not None:
+                tool.restyle(c)
         self.panel_button.setIcon(self.windowIcon())
         self.panel_button.setIconSize(QSize(36,36))
         self.badge.setPixmap(self.windowIcon().pixmap(38,38))
@@ -445,7 +517,7 @@ class Workspace(BasemapControls):
         self.raster_label.setText(
             self.raster_label.fontMetrics().elidedText(text, Qt.ElideRight, 295)
         )
-        self.raster_label.setVisible(self.map.source_row is not None)
+        self.raster_label.setVisible(self.map.source_row is not None and not self.focusing)
         self.raster_label.adjustSize()
         self.raster_label.resize(min(320, self.raster_label.sizeHint().width() + 5), 27)
 
@@ -486,6 +558,7 @@ class Workspace(BasemapControls):
 
     def archive_page(self):
         panel, layout = page()
+        self.archive_layout = layout
         self.stack.addWidget(panel)
         row(
             layout,
@@ -768,44 +841,25 @@ class Workspace(BasemapControls):
             self.archive.remove(self, self.items[index])
 
     def shortcuts(self):
-        for keys, fn in [
-            ("Ctrl+O", self.direct),
-            ("Ctrl+S", self.manage_region),
-            ("Ctrl+M", self.basemap_menu),
-            ("Ctrl+0", self.map.world_view),
-            ("Ctrl+9", self.map.fit_basemap),
-            ("Ctrl++", lambda: self.map.zoom_at(1.5)),
-            ("Ctrl+=", lambda: self.map.zoom_at(1.5)),
-            ("Ctrl+-", lambda: self.map.zoom_at(1 / 1.5)),
-            ("Ctrl+Shift+O", self.folder),
-            ("Ctrl+Shift+M", self.manage_sources),
-            ("Ctrl+F", self.find_image),
-            ("Ctrl+B", self.toggle_panel),
-            ("Ctrl+G", self.film.click),
-            ("Ctrl+Shift+G", self.open_studio),
-            ("Ctrl+Shift+W", self.open_workbench),
-            ("Ctrl+Shift+P", self.open_projects),
-            ("Ctrl+Shift+H", lambda: self.open_projects(True)),
-            ("Ctrl+Shift+U", self.open_ortho),
-            ("Ctrl+Shift+R", self.open_resolution),
-            ("Ctrl+Shift+J", self.open_coordinates),
-            ("Ctrl+Return", self.compare_flow),
-            ("F1", self.help),
-            ("F11", self.fullscreen),
-            ("Ctrl+T", self.choose_theme),
-            ("Ctrl+I", lambda: self.image_mode(not self.image_btn.isChecked())),
-            ("Esc", self.escape),
-        ]:
-            QShortcut(keys, self, activated=fn)
-        for i in range(3):
-            QShortcut(f"Alt+{i + 1}", self, activated=lambda i=i: self.show_tab(i))
-        for keys, fn in [
-            ("Ctrl+Space", self.add_pair),
-            ("Ctrl+D", self.star),
-            ("Ctrl+1", lambda: self.photo(self.row(), True)),
-            ("Alt+Return", self.properties),
-        ]:
-            QShortcut(keys, self, activated=lambda fn=fn: fn() if self.items else None)
+        from .native_dream import CommandSet
+        self.commands = CommandSet(self, dict(
+            palette=lambda: self.commands.open(palette=True),
+            map=self.atlas_map, archive=lambda: self.show_tab(0), projects=self.open_projects,
+            history=lambda: self.open_projects(True), gallery=self.film.click, focus=self.toggle_focus,
+            appearance=self.choose_theme, keys=lambda: self.commands.open(keys=True),
+            search=self.find_image, panel=self.toggle_panel, add=self.folder, studio=self.open_studio,
+            workbench=self.open_workbench, goto=self.open_coordinates, help=self.help, globe=self.open_globe,
+            cartography=self.open_cartography,
+            motion=lambda: self.toggle_preference(True), performance=lambda: self.toggle_preference(False),
+            open=self.direct, region=self.manage_region, basemap=self.basemap_menu, world=self.map.world_view,
+            fit=self.map.fit_basemap, zoomIn=lambda: self.map.zoom_at(1.5), zoomOut=lambda: self.map.zoom_at(1/1.5),
+            sources=self.manage_sources, ortho=self.open_ortho, resolution=self.open_resolution,
+            compare=self.compare_flow, fullscreen=lambda:self.toggle_focus() if self.focusing else self.fullscreen(),
+            image=lambda:self.image_mode(not self.image_btn.isChecked()),
+            layers=lambda:self.show_tab(1), analysis=lambda:self.show_tab(2),
+            pair=self.add_pair, favorite=self.star, native=lambda:self.photo(self.row(),True), properties=self.properties,
+        ))
+        QShortcut("Esc", self, activated=self.escape)
         for view in [self.gallery, self.table]:
             QShortcut("Delete", view, activated=self.remove_selected, context=Qt.WidgetShortcut)
             for key in ("Return", "Enter"):
@@ -817,7 +871,9 @@ class Workspace(BasemapControls):
                 )
 
     def escape(self):
-        if self.cancel_btn.isVisible():
+        if self.focusing:
+            self.toggle_focus()
+        elif self.cancel_btn.isVisible():
             self.stop()
         elif self.draw.isChecked():
             self.draw.setChecked(False)
@@ -849,11 +905,13 @@ class Workspace(BasemapControls):
         self.stack.setCurrentIndex(index)
         self.adapt()
         self.tabs.button(index).setFocus()
+        self.reveal(self.panel)
 
     def toggle_panel(self):
         self.panel.setVisible(self.panel.isHidden())
         self.adapt()
         self.panel_button.setFocus()
+        self.reveal(self.modes if self.panel.isHidden() else self.panel)
 
     def toggle_gallery(self):
         self.adapt()
@@ -862,6 +920,7 @@ class Workspace(BasemapControls):
         if self.film.isChecked() and self.items:
             self.gallery.setFocus()
             self.gallery.scrollToItem(self.gallery.currentItem())
+            self.reveal(self.gallery_box)
 
     def compare_flow(self):
         if len(self.pair) == 2:
@@ -881,9 +940,11 @@ class Workspace(BasemapControls):
             if self.progress.fontMetrics().horizontalAdvance(self.progress.text()) > width - 100
             else 42
         )
-        self.activity.setGeometry(
-            (self.map.width() - width) // 2, self.map.height() - height - 90, width, height
-        )
+        # Keep progress clear of the filmstrip and of the active side panel.
+        right = self.panel.x() - 8 if not self.panel.isHidden() else self.map.width() - 8
+        bottom = self.gallery_box.y() - 12 if not self.gallery_box.isHidden() else self.map.height() - 114
+        width = min(width, max(240, right-144))
+        self.activity.setGeometry((right-width+64)//2, max(84,bottom-height), width, height)
 
     def feedback(self, text, busy=False):
         self.notice.stop()
@@ -960,39 +1021,83 @@ class Workspace(BasemapControls):
             self.inspect_btn.setIcon(icon("FolderPlus" if initial else "Archive", self.theme.on_accent))
         self.adapt()
 
+    def arrange_header(self, width, gap, height):
+        """Allocate measured widths before revealing labels. Keep the primary routes in place."""
+        margin = 6 if self.compact else 12
+        bh = height - margin
+        brand = 158
+        status = width >= 1160
+        self.live_status.setVisible(status)
+        self.guide.setVisible(width >= 970)
+        actions = 260 if status else 158 if width>=970 else 121
+        self.header.setGeometry(0,0,width,height)
+        self.brand.setGeometry(width-gap-brand,margin,brand,bh)
+        self.subtitle.setVisible(not self.compact)
+        self.offline.setGeometry(gap,margin,actions,bh)
+        room = width - brand - actions - 4*gap
+        main = [self.base_btn, self.archive_btn, self.projects_btn, self.workbench_btn, self.studio_btn]
+        extra = []
+        if self.items or self.image_btn.isChecked():
+            extra.append(self.image_btn)
+        if self.pair or (self.items and width>=1220):
+            extra.append(self.compare_btn)
+        extra.extend((self.ortho_btn,self.resolution_btn))
+        if width >= 950:
+            extra.extend((self.globe_btn,self.cartography_btn))
+        active = main + extra
+        frame = 10 + 3*(len(active)-1)
+        widths = {btn:40 for btn in active}
+        budget = room-frame-sum(widths.values())
+        captions = {}
+        for btn in active:
+            title = self.mode_titles[btn]
+            if btn is self.compare_btn and self.pair:
+                title += "  " + fa(len(self.pair))
+            amount = btn.fontMetrics().horizontalAdvance(title)+48
+            if amount-40 <= budget and (btn in main or width>=1390):
+                captions[btn] = title
+                budget -= amount-40
+                widths[btn] = amount
+        for btn in self.mode_titles:
+            btn.setVisible(btn in active)
+            if btn in active:
+                btn.setText(captions.get(btn,""))
+                btn.setFixedWidth(widths[btn])
+        total = frame+sum(widths.values())
+        self.modes.setGeometry(gap*2+actions+(room-total)//2,margin,total,bh)
+        self.archive_btn.setChecked(not self.panel.isHidden() and self.stack.currentIndex()==0)
+        self.base_btn.setChecked(not self.image_btn.isChecked() and not self.archive_btn.isChecked())
+
     def adapt(self):
         if not hasattr(self, "compact"):
             return
         w, h = self.map.width(), self.map.height()
-        compact = w < 1120 or h < 630
+        self.focus_exit.setGeometry(w-174,16,158,44)
+        if self.focusing:
+            self.place_notice()
+            return
+        compact = w < 1120 or h < 645
         tight = h < 560
         if self.compact != compact:
             self.compact = compact
-            self.side.setContentsMargins(*([8 if compact else 14] * 4))
+            self.side.setContentsMargins(*([8 if compact else self.theme.inset+8] * 4))
             self.side.setSpacing(4 if compact else 9)
-            self.table.verticalHeader().setDefaultSectionSize(54 if compact else 67)
-            self.gallery.setFixedHeight(90 if compact else 126)
+            self.table.verticalHeader().setDefaultSectionSize(54 if compact else 70 if self.theme.key=="ocean" else 66)
+            self.gallery.setFixedHeight(94 if compact else self.theme.shelf)
+            self.gallery.size_cards()
             self.inspector.layout().setContentsMargins(*([5 if compact else 10] * 4))
-        gap = 10 if compact else 18
-        bar_h = 54 if compact else 66
-        footer = 30 if compact else 34
+        gap = 9 if compact else 16
+        bar_h = 58 if compact else 70
+        footer = 28 if compact else 32
         top = bar_h + gap
-        side = 318 if compact else 370
-        self.header.setGeometry(0, 0, w, bar_h)
-        self.brand.setGeometry(w - gap - 174, (bar_h - 46) // 2, 174, 46)
-        self.subtitle.setVisible(not compact)
-        self.offline.setGeometry(gap, 0, 210, bar_h)
-        # Keep all tools reachable at the desktop minimum size.
-        narrow = w < 1380
-        for btn, title in self.mode_titles.items():
-            caption = (not narrow or (w >= 850 and btn is self.ortho_btn)
-                       or (w >= 920 and btn is self.workbench_btn)
-                       or (w >= 1030 and btn is self.resolution_btn)
-                       or (w >= 1140 and btn is self.studio_btn))
-            btn.setText(title if caption else "")
-            btn.setMinimumWidth(0 if caption else 37)
-        mode_width = min(w - 436, 700 if narrow else 1050)
-        self.modes.setGeometry((w - mode_width) // 2, (bar_h - 42) // 2, mode_width, 42)
+        side = 318 if compact else (384 if self.theme.key=="ocean" else 370)
+        self.arrange_header(w, gap, bar_h)
+        # Keep the actions and a full row usable at the 800x455 minimum.
+        self.archive_layout.setSpacing(3 if tight else 8)
+        self.inspector.layout().setSpacing(2 if tight else 5)
+        self.meta.setVisible(not tight)
+        self.place.setVisible(not tight)
+        self.badge.setVisible(not tight)
         self.ribbon.setGeometry(0, h - footer, w, footer)
         self.scale_text.setVisible(w >= 980)
         self.grid.setVisible(w >= 900)

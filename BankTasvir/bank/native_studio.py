@@ -61,6 +61,14 @@ class Studio(Detached):
         for btn in self.findChildren(QPushButton):
             btn.setAutoDefault(False)
 
+    def restyle(self, theme):
+        self.theme = self.grid.theme = self.stage.theme = theme
+        self.grid.viewport().update()
+        self.stage.update()
+        self.search_icon.setIcon(icon("AtlasFind", theme.muted))
+        for tab in self.tabs:
+            tab.setIcon(icon(tab.symbol, theme.on_accent if tab.isChecked() else theme.muted))
+
     def header(self):
         self.brand = label("استودیوی آرشیو", "brand")
         self.logo = label()
@@ -90,7 +98,7 @@ class Studio(Detached):
         self.q.setClearButtonEnabled(True)
         self.q.setPlaceholderText("جست‌وجوی نام، منطقه، حسگر یا مسیر…")
         self.q.setAccessibleName("جست‌وجو در آرشیو")
-        self.q.addAction(icon("Search", self.theme.muted), QLineEdit.LeadingPosition)
+        self.search_icon = self.q.addAction(icon("AtlasFind", self.theme.muted), QLineEdit.LeadingPosition)
         self.region = picker("منطقه", {"": "همهٔ مناطق"}, 124)
         self.view = picker("کیفیت و دسته", {**quality.LABELS, "duplicates": "نسخه‌های همسان"}, 132)
         self.reviewed = picker("بازبینی", {"": "همهٔ وضعیت‌ها", "pending": "در انتظار", "done": "بازبینی شده"}, 120)

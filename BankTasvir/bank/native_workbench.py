@@ -185,17 +185,7 @@ class Workbench(QMainWindow):
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setLayoutDirection(Qt.RightToLeft)
         self.setDockOptions(QMainWindow.AllowNestedDocks | QMainWindow.AllowTabbedDocks)
-        t = host.theme
-        self.setStyleSheet(f"""
-            QDockWidget::title {{background:{t.card}; color:{t.ink}; padding:7px;}}
-            QMainWindow::separator {{background:{t.line};width:5px;height:5px;}}
-            QMainWindow::separator:hover {{background:{t.accent};}}
-            QToolBar {{background:{t.surface};border:0;spacing:5px;padding:7px;}}
-            QTabBar::tab {{background:{t.card};color:{t.muted};padding:8px 14px;}}
-            QTabBar::tab:selected {{color:{t.accent};background:{t.selected};}}
-            QListWidget::item {{padding:6px;border-bottom:1px solid {t.line};}}
-            QListWidget::item:selected {{background:{t.selected};color:{t.accent};}}
-            QProgressBar::chunk {{background:{t.accent};}}""")
+        self.restyle(host.theme)
         self.search_job = Worker(self)
         self.page = 1
         self.selected = None
@@ -225,6 +215,18 @@ class Workbench(QMainWindow):
             rect.moveCenter(host.screen().availableGeometry().center())
         self.setGeometry(safe_rect(rect,app.screenAt(rect.center()) or host.screen()))
         self.sync()
+
+    def restyle(self, t):
+        self.setStyleSheet(f"""
+            QDockWidget::title {{background:{t.card}; color:{t.ink}; padding:7px;}}
+            QMainWindow::separator {{background:{t.line};width:5px;height:5px;}}
+            QMainWindow::separator:hover {{background:{t.accent};}}
+            QToolBar {{background:{t.surface};border:0;spacing:5px;padding:7px;}}
+            QTabBar::tab {{background:{t.card};color:{t.muted};padding:8px 14px;}}
+            QTabBar::tab:selected {{color:{t.accent};background:{t.selected};}}
+            QListWidget::item {{padding:6px;border-bottom:1px solid {t.line};}}
+            QListWidget::item:selected {{background:{t.selected};color:{t.accent};}}
+            QProgressBar::chunk {{background:{t.accent};}}""")
 
     def present(self):
         if self.isMinimized():

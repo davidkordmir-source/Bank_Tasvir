@@ -140,18 +140,6 @@ class ProjectManager(QDialog):
         self.abort = threading.Event()
         self.document = self.receipt = self.catalog = self.folder = None
         self.cursor = self.filter = None
-        t = host.theme
-        self.setStyleSheet(f"""
-            QTabWidget::pane {{border:1px solid {t.line};border-radius:11px}}
-            QTabBar::tab {{background:{t.card};color:{t.muted};padding:8px 11px}}
-            QTabBar::tab:selected {{color:{t.accent};background:{t.selected};border-bottom:2px solid {t.accent}}}
-            QListWidget {{border:1px solid {t.line};border-radius:9px;background:{t.card};padding:3px}}
-            QListWidget::item {{border-radius:6px;padding:7px;border-bottom:1px solid {t.line}}}
-            QListWidget::item:selected {{color:{t.accent};background:{t.selected}}}
-            QPushButton {{min-height:26px}}
-            QLineEdit,QComboBox {{min-height:26px}}
-            QScrollArea {{border:0}}
-        """)
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 10, 12, 10)
         head = bar(root, label("بانک تصویر", "section"))
@@ -164,8 +152,9 @@ class ProjectManager(QDialog):
         self.tabs = QTabWidget()
         self.tabs.setAccessibleName("پرونده و فهرست پردازش")
         root.addWidget(self.tabs, 1)
-        self.tabs.addTab(self.build_editor(), icon("FolderTree", t.accent), "مدیر پروژه‌ها")
-        self.tabs.addTab(self.build_history(), icon("History", t.accent), "شناسنامه پردازش تصاویر")
+        self.tabs.addTab(self.build_editor(), "مدیر پروژه‌ها")
+        self.tabs.addTab(self.build_history(), "شناسنامه پردازش تصاویر")
+        self.restyle(host.theme)
         self.tabs.setCurrentIndex(int(history))
         self.tabs.currentChanged.connect(self.switch)
         QShortcut("Ctrl+S", self, activated=lambda: self.save_btn.click() if self.tabs.currentIndex()==0 else None)
@@ -174,6 +163,21 @@ class ProjectManager(QDialog):
         self.resize(min(1170, screen.width()-18), min(790, screen.height()-32))
         self.new()
         self.refresh(initial=True)
+
+    def restyle(self, t):
+        self.setStyleSheet(f"""
+            QTabWidget::pane {{border:1px solid {t.line};border-radius:{t.radius}px}}
+            QTabBar::tab {{background:{t.card};color:{t.muted};padding:8px 11px}}
+            QTabBar::tab:selected {{color:{t.accent};background:{t.selected};border-bottom:2px solid {t.accent}}}
+            QListWidget {{border:1px solid {t.line};border-radius:{max(5,t.radius-5)}px;background:{t.card};padding:3px}}
+            QListWidget::item {{border-radius:6px;padding:7px;border-bottom:1px solid {t.line}}}
+            QListWidget::item:selected {{color:{t.accent};background:{t.selected}}}
+            QPushButton {{min-height:26px}}
+            QLineEdit,QComboBox {{min-height:26px}}
+            QScrollArea {{border:0}}
+        """)
+        self.tabs.setTabIcon(0,icon("AtlasProjects", t.accent))
+        self.tabs.setTabIcon(1,icon("AtlasHistory", t.accent))
 
     def build_editor(self):
         widget = QWidget()

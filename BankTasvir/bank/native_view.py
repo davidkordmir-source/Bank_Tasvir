@@ -94,7 +94,10 @@ class Photo(QDialog):
         self.details = QLabel("در حال خواندن سرآیند تصویر…")
         self.details.setTextFormat(Qt.PlainText)
         self.details.setWordWrap(True)
-        self.layout_box.addWidget(self.details)
+        self.source_frame = None
+        self.back_btn = button("بازگشت   Esc", self.reject)
+        self.back_btn.setAccessibleName("بازگشت از نمایشگر")
+        bar(self.layout_box, self.details, self.back_btn).setStretch(0,1)
         self.controls = QWidget()
         self.layout_box.addWidget(self.controls)
         self.controls.setEnabled(False)
@@ -142,6 +145,13 @@ class Photo(QDialog):
         self.layout_box.addWidget(self.values)
         self.finished.connect(self.shutdown)
         self.reader.start(self.open_source, self.ready, self.fail)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.source_frame is not None:
+            from .native_dream import reveal
+            reveal(self.parentWidget(), self, self.source_frame)
+            self.source_frame = None
 
     def shutdown(self, *args):
         self.timer.stop()

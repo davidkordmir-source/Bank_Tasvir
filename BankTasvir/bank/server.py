@@ -212,6 +212,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_error(400)
             length = int(self.headers["Content-Length"])
             limit = 2**20 if path in ("/api/project","/api/layouts","/api/ortho") else 65536
+            if path == "/api/appearance":
+                limit = 4096
             if path == "/api/projects":
                 limit = 5 * 1024**2  # bounded JSON with an escaped UTF-8 manifest
             if self.headers.get("X-Bank-Tasvir") != "1":
@@ -239,6 +241,11 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
                 raise ValueError("درخواست نامعتبر است.")
+            if path == "/api/appearance":
+                from .atlas_dream import web_settings
+                with catalog.connection(self.server.database) as db:
+                    value = web_settings(db, body)
+                return self.json(value)
             if path == "/api/projects":
                 return self.json(self.server.scanner.project_manager.request(body))
             if path == "/api/processing":
