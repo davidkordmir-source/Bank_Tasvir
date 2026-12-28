@@ -127,9 +127,23 @@ def check(url, folder):
         layers = folder.parent / "شیپ"
         layers.mkdir()
         check_layers(page,layers)
-        assert any("/atlas/r/5/" in tile for tile in tiles)
-        assert any("/atlas/v/5/" in tile for tile in tiles)
-        assert any("/atlas/v/0/" in tile for tile in tiles)
+        # Satellite uses the separate admin tiles. Physical linework is
+        # requested only on the terrain and dark maps. Exercise both paths.
+        def expect_tile(prefix):
+            for _ in range(150):
+                if any(prefix in tile for tile in tiles):
+                    return
+                page.wait_for_timeout(100)
+            raise AssertionError(f"Missing successful tile response for {prefix}")
+
+        expect_tile("/atlas/b/0/")
+        expect_tile("/atlas/b/5/")
+        page.get_by_title("نقشه‌های آفلاین",exact=True).click()
+        page.get_by_text("نقشهٔ طبیعی",exact=True).click()
+        expect_tile("/atlas/r/5/")
+        expect_tile("/atlas/v/5/")
+        page.get_by_title("نمای جهان",exact=True).click()
+        expect_tile("/atlas/v/0/")
         assert not measurements
         full = {"type":"Polygon", "coordinates":[[[50,35],[51,35],[51,36],[50,36],[50,35]]]}
         page.locator('[type=file]').set_input_files({"name":"full.geojson", "mimeType":"application/json",
