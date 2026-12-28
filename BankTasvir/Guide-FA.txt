@@ -1,10 +1,26 @@
 ﻿# بانک تصویر
 
-## نسخهٔ ۰٫۲۰٫۰ برای ویندوز x64
+## نسخهٔ ۱٫۲٫۴ برای ویندوز x64
 
-[دانلود مستقیم نصب‌کننده و نسخهٔ قابل‌حمل](https://github.com/davidkordmir-source/Bank_Tasvir/archive/refs/heads/windows-v0.20.0.zip) · [مشخصات انتشار و SHA-256](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.20.0) · [نسخهٔ ۰٫۱۹٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.19.0) · [نسخهٔ ۰٫۱۸٫۱](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.18.1) · [نسخهٔ ۰٫۱۸٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.18.0) · [نسخهٔ ۰٫۱۷٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.17.0) · [نسخهٔ ۰٫۱۶٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.16.0) · [نسخهٔ ۰٫۱۵٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.15.0) · [نسخهٔ ۰٫۱۴٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.14.0) · [نسخهٔ ۰٫۱۳٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.13.0) · [نسخهٔ ۰٫۱۲٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.12.0)
+[دانلود مستقیم نصب‌کننده و نسخهٔ قابل‌حمل](https://github.com/davidkordmir-source/Bank_Tasvir/archive/refs/heads/windows-v1.2.4.zip) · [مشخصات انتشار و SHA-256](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v1.2.4) · [نسخهٔ ۰٫۲۰٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.20.0) · [نسخهٔ ۰٫۱۹٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.19.0) · [نسخهٔ ۰٫۱۸٫۱](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.18.1) · [نسخهٔ ۰٫۱۸٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.18.0) · [نسخهٔ ۰٫۱۷٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.17.0) · [نسخهٔ ۰٫۱۶٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.16.0) · [نسخهٔ ۰٫۱۵٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.15.0) · [نسخهٔ ۰٫۱۴٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.14.0) · [نسخهٔ ۰٫۱۳٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.13.0) · [نسخهٔ ۰٫۱۲٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.12.0)
 
 بانک تصویر برای جست‌وجوی مکانی، نمایش و تحلیل تصاویر ماهواره‌ای زمین‌مرجع است. پیش از ارتقا، برنامه و نسخهٔ کلاسیک را ببندید و از پوشهٔ محلی `%LOCALAPPDATA%\BankTasvir` نسخهٔ پشتیبان بگیرید. هر بار یکی از دو رابط را اجرا کنید.
+
+### مدیر پروژه‌ها و شناسنامه پردازش تصاویر در ۱٫۲٫۴
+
+[راهنمای تصویری و آزمون‌ها](docs/archive-1.2.4/README.md) · [پروژه در دسکتاپ](docs/archive-1.2.4/desktop-projects.png) · [شناسنامه در مرورگر](docs/archive-1.2.4/web-history.png)
+
+در اولین اجرا، برنامه پیش از افزودن جدول‌های جدید، از کاتالوگ پیشین در پوشهٔ محلی `Backups` پشتیبان می‌گیرد. اگر ساخت پشتیبان ممکن نباشد، ارتقا متوقف می‌شود. بازیابی پشتیبان، اتصال پوشه‌ها را تا تأیید دوباره متوقف می‌کند. فایل‌های تصاویر و محصولات جزو پشتیبان کاتالوگ نیستند.
+
+۱. در دسکتاپ **مدیر پروژه‌ها** را با `Ctrl+Shift+P` و در مرورگر با **پروژه‌ها** باز کنید. عنوان را بنویسید. در برگهٔ آرشیو، تصاویر فعال را انتخاب کنید یا از مجموعهٔ هوشمند و میز کار با یادداشت‌ها استفاده کنید. انتخاب‌ها مستقل از تغییر بعدی فیلتر و میز کار ذخیره می‌شوند. برای هر تصویر یادداشت بگذارید و در صورت داشتن مختصات، «لایهٔ نقشه» را تیک بزنید. «ویرایش لایه‌ها» همان ابزار کارتوگرافی را باز می‌کند. **اعمال در پروژه** و بعد **ذخیرهٔ پروژه** را بزنید.
+
+۲. برای انتقال سبک، پروندهٔ `.btproject` را بگیرید. اگر نسخه‌ای از تصاویر روی رایانهٔ مقصد ندارید، **ساخت پوشه با تصاویر منتخب** را بزنید یا در مرورگر **همراه فایل‌های منتخب** را فعال کنید. از زیرپوشهٔ تازهٔ `Projects` در پوشهٔ داده‌های بانک تصویر، تمام پوشهٔ همین پروژه را منتقل کنید. نسخهٔ کامل شامل اصل تصاویر منتخب، ماسک و هرم وابسته و محصولات تصویری محلیِ قابل بررسی است. گزارش خام، HTML، محصولات بیرون از پوشهٔ برنامه و خروجی‌های واردشده فقط با مشخصات ثبت می‌شوند. نام‌ها، یادداشت‌ها، محدودهٔ تنظیم‌شده و فرادادهٔ خود فایل‌ها ممکن است خصوصی باشند. پیش از اشتراک‌گذاری بررسی کنید.
+
+۳. در مقصد، **وارد کردن** را بزنید، پرونده را انتخاب و پیش‌نمایش را تأیید کنید. پروژهٔ تازه‌ای با اتصال‌های خالی ساخته می‌شود. پوشهٔ `Images` یا پوشهٔ تصاویر موجود را در آرشیو ثبت کنید. از «یافتن منابع جابه‌جا شده» استفاده کنید و پس از بررسی تطابق، اتصال را تأیید کنید. اگر نام عوض شده یا بیش از یک کپی دارید، تصویر پروژه و فایل جایگزین را دستی انتخاب کنید. اتصال فقط با تطابق هش اصل و فایل‌های جانبی انجام می‌شود.
+
+۴. برای دیدن سابقه، در دسکتاپ `Ctrl+Shift+H` و در مرورگر **کارگاه پردازش ← شناسنامه پردازش تصاویر** را بزنید. یک رکورد را انتخاب کنید. **بررسی خروجی‌ها** هش فایل‌های خروجی مدیریت‌شده را بازبینی می‌کند. با **افزودن خروجی به پروژه** آن را به پروژهٔ باز پیوند دهید و پروژه را ذخیره کنید. **تکرار تنظیمات** پس از تأیید فقط فرم ابزار یا سبک لایه‌ها را آماده می‌کند. ورودی‌ها، مجوزها، نقاط کنترل و تولید خروجی باید دوباره انتخاب و تأیید شوند.
+
+ثبت محلی از زمان ارتقا برای تولید خروجی‌های افزایش وضوح، ارتوفوتو، کنترل محصول، ماشین‌حساب و کارتوگرافی آغاز می‌شود. پیش‌نمایش‌ها و کارهای قدیمی اجرا یا وارد نمی‌شوند. اگر ذخیرهٔ دانلود مرورگر یا هش فایل در دسترس نباشد، نتیجه «نامعلوم» است. یکسانی هش، برابری محتوا را نشان می‌دهد و تضمین دقت تصویر یا منشأ قطعی نیست.
 
 ### افزایش وضوح و نقشه‌های محلی در ۰٫۲۰٫۰
 
@@ -63,7 +79,7 @@
 
 ۱. تمام ZIP را با Extract All در مسیری کوتاه مانند `D:\BT` استخراج کنید. وارد پوشهٔ **BankTasvir** شوید. فایل‌های این پوشه را کنار هم نگه دارید.
 
-۲. برای نصب، **Setup-BankTasvir.exe** را اجرا کنید. نصب‌کننده فقط برای حساب فعلی، بدون دانلود یا درخواست دسترسی مدیر، برنامه را در `%LOCALAPPDATA%\Programs\BankTasvir\0.20.0` قرار می‌دهد. فایل‌های مورد نیاز کنار نصب‌کننده هستند. برای استخراج و نصب، جدا از فایل ZIP و فضای کاتالوگ، حدود ۲ گیگابایت فضای خالی در نظر بگیرید.
+۲. برای نصب، **Setup-BankTasvir.exe** را اجرا کنید. نصب‌کننده فقط برای حساب فعلی، بدون دانلود یا درخواست دسترسی مدیر، برنامه را در `%LOCALAPPDATA%\Programs\BankTasvir\1.2.4` قرار می‌دهد. فایل‌های مورد نیاز کنار نصب‌کننده هستند. برای استخراج و نصب، جدا از فایل ZIP و فضای کاتالوگ، حدود ۲ گیگابایت فضای خالی در نظر بگیرید.
 
 ۳. از روی دسکتاپ یا منوی شروع **Bank Tasvir** را باز کنید. برای اجرای قابل‌حمل مستقیماً **BankTasvir.exe** را باز کنید. هر دو از کاتالوگ محلی و تنظیمات نسخهٔ قبل استفاده می‌کنند. حذف نصب از تنظیمات برنامه‌های ویندوز، کاتالوگ، تصاویر و تنظیمات شخصی را نگه می‌دارد. نسخهٔ قابل‌حمل قبلی مستقل می‌ماند.
 
@@ -424,6 +440,8 @@ python tests/desktop_offline.py
 python tests/web_offline.py
 python tests/desktop_resolution.py
 python tests/web_resolution.py
+python tests/desktop_projects.py
+python tests/web_projects.py
 python tests/desktop_tiles.py
 python tests/web_tiles.py
 python tests/tiles_geography.py
@@ -457,7 +475,7 @@ python tools/package_windows.py --split-map --installer
 گزینهٔ `--split-map` برای بستهٔ کامل با نقشهٔ ۶۴ مِبی‌بایتی در هر بخش است. برای ساخت نسخهٔ سبک یا قراردادن TIFF یکپارچه این گزینه را حذف کنید. پس از ساخت، ZIP و فایل SHA-256 کنار آن در پوشهٔ `build` قرار می‌گیرند. نام فایل ZIP تولیدشده در گیت‌هاب و مقدار هش آن با خروجی محلی ساخت متفاوت است. برای بررسی یکپارچگی بستهٔ ساخت محلی در PowerShell، خروجی دستور زیر را با مقدار فایل `.sha256` مقایسه کنید.
 
 ```powershell
-Get-FileHash .\BankTasvir-v0.20.0-Windows-x64.zip -Algorithm SHA256
+Get-FileHash .\BankTasvir-v1.2.4-Windows-x64.zip -Algorithm SHA256
 ```
 
 ## داده‌های محلی

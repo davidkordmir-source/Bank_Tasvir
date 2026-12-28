@@ -212,6 +212,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_error(400)
             length = int(self.headers["Content-Length"])
             limit = 2**20 if path in ("/api/project","/api/layouts","/api/ortho") else 65536
+            if path == "/api/projects":
+                limit = 5 * 1024**2  # bounded JSON with an escaped UTF-8 manifest
             if self.headers.get("X-Bank-Tasvir") != "1":
                 return self.send_error(403)
             if path == "/api/shape":
@@ -237,6 +239,12 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
                 raise ValueError("درخواست نامعتبر است.")
+            if path == "/api/projects":
+                return self.json(self.server.scanner.project_manager.request(body))
+            if path == "/api/processing":
+                from . import provenance
+                with self.server.previews.workers:
+                    return self.json(provenance.request(self.server.database, body))
             if path == "/api/coordinates":
                 from . import coordinates
                 with self.server.previews.workers:
@@ -288,13 +296,23 @@ class Handler(BaseHTTPRequestHandler):
                     with self.server.previews.workers:
                         if action == "render":
                             return self.json(cart.render(db,body))
-                        if action == "layout":
-                            return self.send(cart.layout(db,body),"text/html; charset=utf-8",
-                                             attachment="BankTasvir-map.html")
-                        if action == "export":
-                            fmt = body["format"]
-                            mime = {"tif":"image/tiff","jpg":"image/jpeg","png":"image/png"}[fmt]
-                            return self.send(cart.export(db,body),mime,attachment=f"BankTasvir-map.{fmt}")
+                        if action in ("layout", "export"):
+                            from .provenance import Receipt
+                            from hashlib import sha256
+                            fmt = "html" if action == "layout" else body["format"]
+                            receipt = Receipt(self.server.database, "map", dict(body, format=fmt))
+                            try:
+                                data = cart.layout(db,body) if action == "layout" else cart.export(db,body)
+                                mime = {"tif":"image/tiff","jpg":"image/jpeg","png":"image/png",
+                                        "html":"text/html; charset=utf-8"}[fmt]
+                            except Exception:
+                                receipt.finish("failed")
+                                raise
+                            name = f"BankTasvir-map.{fmt}"
+                            receipt.output(name, sha256(data).hexdigest())
+                            # Browser download acceptance and disk location are unknowable here.
+                            receipt.finish("generated")
+                            return self.send(data, mime, attachment=name)
                 raise ValueError("عملیات نقشه نامعتبر است.")
             return self.json(self.modify(path, body))
 

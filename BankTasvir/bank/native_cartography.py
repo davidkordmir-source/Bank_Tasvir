@@ -25,13 +25,21 @@ def save_map(database, destination, body):
         raise ValueError("پسوند باید با قالب خروجی یکسان باشد.")
     if path.exists():
         raise ValueError("برای حفظ فایل قبلی، نام دیگری انتخاب کنید.")
-    with catalog.connection(database) as db:
-        data = cart.layout(db,body) if fmt=="html" else cart.export(db,body)
+    from .provenance import Receipt
+    from hashlib import sha256
+    receipt = Receipt(database, "map", body)
     try:
+        with catalog.connection(database) as db:
+            data = cart.layout(db,body) if fmt=="html" else cart.export(db,body)
         with path.open("xb") as stream:
             stream.write(data)
-    except FileExistsError as exc:
-        raise ValueError("فایلی با این نام وجود دارد. برای حفظ فایل قبلی، نام دیگری انتخاب کنید.") from exc
+    except Exception as exc:
+        receipt.finish("failed")
+        if isinstance(exc, FileExistsError):
+            raise ValueError("فایلی با این نام وجود دارد. برای حفظ فایل قبلی، نام دیگری انتخاب کنید.") from exc
+        raise
+    receipt.output(path.name, sha256(data).hexdigest())
+    receipt.finish("done")
     return path
 
 
@@ -214,7 +222,7 @@ class Canvas(QWidget):
 
 
 class CartographyDialog(QDialog):
-    def __init__(self, window, row=None):
+    def __init__(self, window, row=None, *, project=None):
         super().__init__(window)
         self.setWindowTitle("کارتوگرافی  •  بانک تصویر")
         self.setLayoutDirection(Qt.RightToLeft)
@@ -257,7 +265,9 @@ class CartographyDialog(QDialog):
         with catalog.connection(self.db) as db:
             board = [r for r in studio.board(db) if r["available"]]
             marks = cart.bookmarks(db)
-        self.sources = {r["id"]:r for r in [row,*board,*window.items[:72]] if reliable(r)}
+        self.project = project
+        candidates = project["photos"] if project else [row, *board, *window.items[:72]]
+        self.sources = {r["id"]:r for r in candidates if reliable(r)}
         root = QVBoxLayout(self)
         root.setContentsMargins(15,12,15,12)
         top = bar(root,text("کارتوگرافی","heading"))
@@ -268,6 +278,10 @@ class CartographyDialog(QDialog):
         self.status.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
         top.addWidget(self.status,4)
         top.addSpacing(12)
+        if project:
+            self.apply_btn = button("اعمال در پروژه", self.accept)
+            self.apply_btn.setObjectName("primary")
+            top.addWidget(self.apply_btn)
         top.addWidget(button("بازگشت",self.reject))
         body = QHBoxLayout()
         root.addLayout(body,1)
@@ -296,7 +310,15 @@ class CartographyDialog(QDialog):
         self.load_marks(marks)
         self.cursor_mode()
         self.finished.connect(self.cleanup)
-        if self.sources:
+        if project:
+            self.layers = project["layers"]
+            self.bounds = project["settings"]["bounds"]
+            for widget, key in ((self.format, "format"), (self.crs, "crs")):
+                widget.setCurrentIndex(widget.findData(project["settings"][key]))
+            self.pixels.setValue(project["settings"]["width"])
+            self.refresh(0)
+            self.schedule()
+        elif self.sources:
             self.add()
         else:
             self.select_layer(-1)
@@ -317,7 +339,7 @@ class CartographyDialog(QDialog):
 
     def build_layers(self):
         box = self.tab("لایه‌ها")
-        box.addWidget(text("از میز کار و صفحهٔ فعلی","accent"))
+        box.addWidget(text("لایه‌های پروژه" if self.project else "از میز کار و صفحهٔ فعلی","accent"))
         self.source = combo("تصویر برای افزودن",[(r["name"],i) for i,r in self.sources.items()])
         self.add_btn = button("＋ افزودن",self.add)
         self.add_btn.setEnabled(bool(self.sources))

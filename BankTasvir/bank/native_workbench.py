@@ -350,6 +350,11 @@ class Workbench(QMainWindow):
             btn = action(title,symbol,lambda k=key:self.show_panel(k),TITLES[key])
             bar.addWidget(btn)
             self.shortcuts[key] = btn
+        self.projects_btn = action("پروژه‌ها", "FolderTree", self.host.open_projects, "مدیر پروژه‌ها")
+        self.provenance_btn = action("شناسنامه", "History", lambda: self.host.open_projects(True),
+                                     "شناسنامه پردازش تصاویر")
+        for item in (self.projects_btn, self.provenance_btn):
+            bar.addWidget(item)
         self.layouts = QComboBox()
         self.layouts.setMinimumWidth(145)
         self.layouts.setMaximumWidth(195)

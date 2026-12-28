@@ -301,14 +301,21 @@ class Service:
             raise InterruptedError
 
     def process(self, body):
+        from .provenance import Receipt
+        receipt = Receipt(self.scanner.database, "resolution", body) if body["action"] != "preview" else None
         try:
             self.check()
             result, signature = run(self.scanner, self.folder, body, self.previous, self.progress, self.check)
+            warning = receipt.finish("done", result) if receipt else ""
+            if warning:
+                result["warnings"] = [*result.get("warnings", []), warning]
             with self.lock:
                 self.previous = (self.state["job"], signature) if body["action"] == "preview" else None
-                self.state.update(phase="done", progress=100, result=result, message="انجام شد")
+                self.state.update(phase="done", progress=100, result=result, message=warning or "انجام شد")
             return
         except InterruptedError:
+            if receipt:
+                receipt.finish('cancelled')
             with self.lock:
                 self.previous = None
                 self.state.update(phase="cancelled", message="پردازش لغو شد. ورودی‌ها حفظ شدند.")
@@ -323,6 +330,8 @@ class Service:
             message = "فایل یا فضای کافی در دسترس نیست. اتصال، مجوز، حافظه و فضای دیسک را بررسی کنید."
         except Exception:
             message = "پردازش انجام نشد. سازگاری باندها، ماسک و مختصات ورودی را بررسی کنید."
+        if receipt and receipt.finish("failed"):
+            message += " • ثبت شناسنامه انجام نشد."
         with self.lock:
             self.previous = None
             self.state.update(phase="failed", message=message)

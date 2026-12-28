@@ -21,7 +21,7 @@ import numpy as np
 import rasterio
 from rasterio.windows import Window
 
-from . import calculator, catalog, studio
+from . import calculator, catalog, studio, provenance, duplicates
 from .safety import directory, local_output, open_raster, regular_file
 
 
@@ -390,14 +390,23 @@ class Queue:
                         db.execute("UPDATE jobs SET phase='running' WHERE id=?",(job["id"],))
                     self.interrupt = threading.Event()
                     self.current = (job["id"],item["name"],0.)
+                receipt = provenance.Receipt(self.database, "batch", dict(job, ids=[item["image_id"]]))
+                receipt.inputs[0]["name"] = provenance.leaf(item["name"])
+                phase = "failed"
                 try:
-                    self.process(job,item)
+                    self.process(job, item, receipt)
+                    phase = "done"
                 except Interrupted:
-                    pass
+                    with catalog.connection(self.path) as db:
+                        state = db.execute("SELECT phase FROM jobs WHERE id=?", (job["id"],)).fetchone()
+                        phase = "cancelled" if not state or state[0] == "cancelled" else "paused"
                 except Exception as exc:
                     self.finish(job,item,error=str(exc)[:300] or "پردازش تصویر ممکن نشد.")
                 finally:
+                    warning = receipt.finish(phase)
                     with self.lock:
+                        if warning:
+                            self.error = warning
                         self.current = None
             except Exception:
                 with self.lock:
@@ -405,7 +414,7 @@ class Queue:
                     self.error = "صف پردازش متوقف شد. سلامت پایگاه داده و فضای دیسک را بررسی کنید."
                 return
 
-    def process(self,job,item):
+    def process(self,job,item,receipt):
         folder = directory(subfolder(self.directory,job["token"]))
         previous = time.monotonic()
         with catalog.connection(self.database) as db:
@@ -423,13 +432,26 @@ class Queue:
 
             with tempfile.TemporaryDirectory(prefix=".work-",dir=folder) as temp:
                 staging = directory(Path(temp))/"output.part"
+                # Reuse a catalog SHA when present. Avoid a second full pass over
+                # multi-GB inputs otherwise. Unknown digests remain explicitly null.
+                sha = provenance.digest(row["digest"])
+                if not sha and row["size"] <= 64 * 1024**2:
+                    sha = duplicates.digest(row, self.interrupt)
+                receipt.inputs[0]["sha256"] = sha
+                checkpoint(0.)
                 render(row,job["formula"],job["format"],staging,checkpoint)
+                from .orthophoto import checksum
+                sha = checksum(staging, lambda: checkpoint(1.))
                 # Serialize only the final check and atomic commit against
                 # source disconnects. All raster reads run outside this lock.
                 db.execute("BEGIN IMMEDIATE")
                 verify(db,job,item)
                 destinations(db,self.directory)
-                self.finish(job,item,staging=staging)
+                name = self.finish(job,item,staging=staging)
+                if not name:
+                    raise Interrupted
+                receipt.folder = folder.name
+                receipt.output(name, sha)
 
     def finish(self,job,item,*,staging=None,error=""):
         with self.lock:
@@ -450,3 +472,4 @@ class Queue:
                 else:
                     db.execute("UPDATE jobs SET done=done+1 WHERE id=?",(job["id"],))
             self.current = None
+            return result

@@ -220,12 +220,15 @@ def verify(db,update):
         template.executescript(catalog.SCHEMA)
         current = schema(db)
         if current != schema(template):
-            # Also accept the exact published 0.18.1 schema. It contains no
-            # exclusion flags and is migrated on first open, with roots paused.
+            # Also accept the exact published 0.19/0.20 and 0.18.1 schemas.
+            # Restored roots are paused before the additive migration.
             import hashlib
             import json
             fingerprint = hashlib.sha256(json.dumps(sorted(current.items()), sort_keys=True).encode()).hexdigest()
-            if fingerprint != "ece6d5ff7f68804f09bcf075b0266a1f0ee7b6ef6250920138b72ce8c3c014b5":
+            with catalog.connection(":memory:") as previous:
+                previous.executescript(catalog.PREVIOUS_SCHEMA)
+                compatible = current == schema(previous)
+            if not compatible and fingerprint != "ece6d5ff7f68804f09bcf075b0266a1f0ee7b6ef6250920138b72ce8c3c014b5":
                 raise ValueError(FORMAT_ERROR)
     # No imported triggers, views or extensions. The known RTree tables are
     # required by the catalog triggers when writing paused sources below.
@@ -241,6 +244,12 @@ def verify(db,update):
     db.set_progress_handler(lambda: (update(94),0)[1],100000)
     try:
         check_paths(db,update)
+        if db.execute("SELECT 1 FROM sqlite_schema WHERE name='work_projects'").fetchone():
+            from . import project_file
+            try:
+                project_file.check_catalog(db)
+            except (ValueError, KeyError, TypeError, RecursionError, AttributeError, OverflowError):
+                raise ValueError(BAD) from None
     finally:
         db.set_progress_handler(None,0)
     update(96)
