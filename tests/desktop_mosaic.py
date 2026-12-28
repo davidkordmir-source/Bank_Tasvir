@@ -105,8 +105,12 @@ def smoke():
             m.area.setCurrentIndex(1)
             wait(lambda:not m.busy)
             assert m.data["bounds"]==[40,30,40.5,31]
-            bench.results.setCurrentRow(1)
+            # The host may already have selected either row during its live refresh.
+            assert bench.results.count()==2 and bench.results.currentRow() in (0,1)
+            previous = bench.selected["id"]
+            bench.results.setCurrentRow(1-bench.results.currentRow())
             wait(lambda:not m.busy)
+            assert bench.selected["id"] != previous
             assert m.anchor==bench.selected["id"] and np.allclose(m.data["bounds"],BOX)
             m.side.setCurrentIndex(1)
             m.cloud.setValue(20)
