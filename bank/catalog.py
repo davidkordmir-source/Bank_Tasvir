@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import analysis, districts, facets, archive_index
+from . import analysis, districts, facets, archive_index, recovery
 from .safety import local_output
 
 PAGE_SIZE = 24
@@ -61,7 +61,17 @@ CREATE TRIGGER IF NOT EXISTS update_bounds AFTER UPDATE OF west ON images BEGIN
 END;
 """
 BASE_SCHEMA = SCHEMA + districts.SCHEMA
-SCHEMA = BASE_SCHEMA + facets.SCHEMA + archive_index.SCHEMA
+SCHEMA = BASE_SCHEMA + facets.SCHEMA + archive_index.SCHEMA + recovery.SCHEMA + """
+CREATE TABLE IF NOT EXISTS scan_progress(
+    root_id INTEGER PRIMARY KEY REFERENCES roots(id), identity TEXT NOT NULL, total INTEGER NOT NULL,
+    completed INTEGER NOT NULL, skipped INTEGER NOT NULL, ready INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS scan_work(
+    seq INTEGER PRIMARY KEY, root_id INTEGER NOT NULL REFERENCES scan_progress(root_id) ON DELETE CASCADE,
+    path TEXT NOT NULL, mtime INTEGER NOT NULL, size INTEGER NOT NULL, file_key TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS scan_order ON scan_work(root_id,seq);
+"""
 UPSERT = f"""
     INSERT INTO images({','.join(FIELDS)},added) VALUES({','.join('?' for _ in FIELDS)},unixepoch())
     ON CONFLICT(path) DO UPDATE SET absent=0, {','.join(f'{key}=excluded.{key}' for key in FIELDS)}
@@ -116,6 +126,7 @@ def connection(path):
 
 
 def initialize(path, atlas):
+    recovery.apply_pending(path)
     with connection(path) as db:
         db.execute("PRAGMA journal_mode=WAL")
         columns = {r["name"] for r in db.execute("PRAGMA table_info(images)")}
@@ -134,6 +145,7 @@ def initialize(path, atlas):
         db.executescript(SCHEMA)
         facets.initialize(db)
         seed_examples(db, atlas)
+        db.execute("INSERT OR IGNORE INTO profile_state VALUES('generation', lower(hex(randomblob(16))))")
 
 
 def sources(db):

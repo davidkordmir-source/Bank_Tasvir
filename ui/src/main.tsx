@@ -2,7 +2,7 @@ import brand from '../../bank/data/brand.svg?url';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {
-  GalleryVerticalEnd, Orbit, ArrowDownToLine, ArrowDownWideNarrow, ChevronDown, ChevronLeft, ChevronRight, CircleHelp,
+  PanelsTopLeft, GalleryVerticalEnd, Orbit, ArrowDownToLine, ArrowDownWideNarrow, ChevronDown, ChevronLeft, ChevronRight, CircleHelp,
   Cloud, CloudSun, ImageOff, PenLine, Scan as Draw, Settings2, Database, FolderPlus, Globe2, HardDrive, Images, LayoutGrid, List, MapPin, MapPinOff,
   Menu, PanelRightClose, RefreshCw, Search, SlidersHorizontal, Star, X, LocateFixed, CalendarDays, ShieldCheck,
 } from 'lucide-react';
@@ -17,6 +17,7 @@ import '@fontsource-variable/vazirmatn';
 import './style.css';
 import {Studio} from './Studio';
 import {GlobeDialog} from './Globe';
+import {Workbench} from './Workbench';
 
 const flags = import.meta.glob('../../node_modules/flag-icons/flags/4x3/*.svg', {eager:true, import:'default', query:'?url'});
 
@@ -73,7 +74,7 @@ function App() {
   const [mobileMenu, setMobileMenu] = useState(false);
   const [collapsed,setCollapsed] = useState(false);
   const [list, setList] = useState(false);
-  const [dialog, setDialog] = useState<'studio'|'globe'|'region'|'quality'|'import'|'filter'|'help'|'gaps'|'compare'|'plan'|'change'|'time'|''>('');
+  const [dialog, setDialog] = useState<'workbench'|'studio'|'globe'|'region'|'quality'|'import'|'filter'|'help'|'gaps'|'compare'|'plan'|'change'|'time'|''>('');
   const [detail, setDetail] = useState<Photo | null>(null);
   const [focus, setFocus] = useState<Photo | null>(null);
   const [destination, setDestination] = useState<Bounds | null>(null);
@@ -304,6 +305,9 @@ function App() {
           {search ? <button className="plain" aria-label="پاک کردن جست‌وجو" onClick={() => setSearch('')}><X size={15}/></button> : <kbd>/</kbd>}
         </div>
         <div className="spacer"/>
+        <button className="secondary wb-link" title="کارگاه پردازش" aria-label="کارگاه پردازش" onClick={()=>setDialog('workbench')}>
+          <PanelsTopLeft size={18}/><span>کارگاه پردازش</span>
+        </button>
         <button className="secondary studio-link" title="گالری و میز کار" onClick={()=>setDialog('studio')}>
           <GalleryVerticalEnd size={18}/><span>گالری و میز کار</span>
         </button>
@@ -463,6 +467,10 @@ function App() {
         </div>
       </div>
     </main>
+    {dialog === 'workbench' && <Workbench summary={summary} revision={revision}
+      photos={demo ? [] : result?.items ?? []} focus={demo ? undefined : focus ?? undefined}
+      project={project?.key.startsWith('district:') ? project.key : undefined} area={filters.bbox}
+      close={()=>setDialog('')} open={setDetail} sources={()=>setDialog('import')} refresh={refresh}/>}
     {dialog === 'globe' && <GlobeDialog photos={result?.items ?? []} close={()=>setDialog('')}
       open={photo=>{setDialog('');setDetail(photo);}}/>}
     {dialog === 'studio' && <Studio summary={summary} demo={!!demo} filters={filters} project={project} revision={revision}
