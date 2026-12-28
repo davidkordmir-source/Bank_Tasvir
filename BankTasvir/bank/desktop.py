@@ -71,6 +71,7 @@ class Window(RegionControls, Workspace, QMainWindow):
         self.items = []
         self.studio = None
         self.workbench = None
+        self.goto_dialog = None
         self.build_workspace()
         self.reload()
         self.scanner.watch()
@@ -96,6 +97,16 @@ class Window(RegionControls, Workspace, QMainWindow):
         )
         dialog.exec()
         dialog.deleteLater()
+
+    def open_coordinates(self):
+        from .native_goto import GoTo
+        if self.goto_dialog is None:
+            self.goto_dialog = GoTo(self)
+        if self.goto_dialog.isMinimized():
+            self.goto_dialog.showNormal()
+        self.goto_dialog.show()
+        self.goto_dialog.raise_()
+        self.goto_dialog.activateWindow()
 
     def open_workbench(self):
         from .native_workbench import Workbench
@@ -132,6 +143,7 @@ class Window(RegionControls, Workspace, QMainWindow):
             "Ctrl+S ذخیره یا مدیریت محدوده • پس از رسم کادر، انتخاب شیپ یا GeoJSON\n"
             "Ctrl+T ظاهر  •  Ctrl+I تصویر روی نقشه  •  F11 تمام‌صفحه  •  Esc بستن پنل یا توقف\n"
             "Ctrl+Shift+G استودیوی آرشیو، خط زمان، بازبینی، میز کار و سلامت پوشه‌ها\n"
+            "Ctrl+Shift+W کارگاه پردازش  •  Ctrl+Shift+J رفتن به مختصات و تبدیل محلی\n"
             "Ctrl+B پنل  •  Ctrl+G گالری  •  Ctrl+F جست‌وجو  •  Alt+1/2/3 آرشیو، لایه‌ها، تحلیل\n"
             "Ctrl+M نقشهٔ پایه  •  Ctrl+0 جهان  •  Ctrl+9 نمای کامل نقشهٔ پایه  •  کلیدهای + و − برای زوم\n"
             "با چرخ ماوس زیر نشانگر زوم کنید. برای حرکت از کشیدن نقشه یا کلیدهای جهت روی نقشه استفاده کنید.\n"
@@ -734,6 +746,8 @@ class Window(RegionControls, Workspace, QMainWindow):
         if self.studio and not self.studio.close():
             event.ignore()
             return
+        if self.goto_dialog:
+            self.goto_dialog.close()
         if self.workbench:
             self.workbench.close()
         self.settings.setValue("sidebar", not self.panel.isHidden())
