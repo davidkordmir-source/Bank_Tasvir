@@ -5,7 +5,7 @@ import {api, Bounds, num, Photo} from './model';
 import './cartography.css';
 
 type Point = [number,number];
-type Layer = {
+export type Layer = {
   id:number; bands:number[]; opacity:number; brightness:number; contrast:number;
   hidden:boolean; group:string; label:string;
 };
@@ -30,12 +30,14 @@ function frame(x:number,y:number,width:number,height:number):Bounds {
 const distance = (metres:number) => metres>=1000?num(metres/1000)+' کیلومتر':num(metres)+' متر';
 const area = (metres:number) => metres>=1e6 ? num(metres/1e6)+' کیلومتر مربع':num(metres)+' متر مربع';
 
-export function Cartography({photos,close}:{photos:Photo[];close:()=>void}) {
+export type MapSettings={bounds:Bounds|null;format:string;crs:string;width:number};
+export type ProjectMap={layers:Layer[];settings:MapSettings;apply:(layers:Layer[],settings:MapSettings)=>void};
+export function Cartography({photos,close,project}:{photos:Photo[];close:()=>void;project?:ProjectMap}) {
   const modal = useRef<HTMLDialogElement>(null);
-  const [layers,setLayers] = useState<Layer[]>(()=>photos.slice(0,8).map((p,i)=>({...initLayer(p),hidden:i!==0})));
+  const [layers,setLayers] = useState<Layer[]>(()=>project?.layers??photos.slice(0,8).map((p,i)=>({...initLayer(p),hidden:i!==0})));
   const [selected,setSelected] = useState(layers[0]?.id);
   const layer = layers.find(l=>l.id===selected);
-  const [bounds,setBounds] = useState<Bounds>();
+  const [bounds,setBounds] = useState<Bounds|undefined>(project?.settings.bounds??undefined);
   const [result,setResult] = useState<Rendered>();
   const [error,setError] = useState('');
   const [busy,setBusy] = useState(false);
@@ -47,9 +49,9 @@ export function Cartography({photos,close}:{photos:Photo[];close:()=>void}) {
   const [title,setTitle] = useState('نقشهٔ تصاویر آرشیو');
   const [name,setName] = useState('');
   const [places,setPlaces] = useState<Bookmark[]>([]);
-  const [format,setFormat] = useState('tif');
-  const [crs,setCrs] = useState('EPSG:4326');
-  const [width,setWidth] = useState('1600');
+  const [format,setFormat] = useState(project?.settings.format??'tif');
+  const [crs,setCrs] = useState(project?.settings.crs??'EPSG:4326');
+  const [width,setWidth] = useState(String(project?.settings.width??1600));
   const [panel,setPanel] = useState<'layers'|'output'|'map'>('map');
   const top = layers.find(l=>!l.hidden&&l.opacity>0);
   const photo = photos.find(p=>p.id===selected);
@@ -105,7 +107,7 @@ export function Cartography({photos,close}:{photos:Photo[];close:()=>void}) {
     const [w,s,e,n] = rendered!;
     return [(x-w)/(e-w),(n-y)/(n-s)];
   }
-  const project = (p:Point)=>normalized(p).map(v=>v*1000).join(',');
+  const projectPoint = (p:Point)=>normalized(p).map(v=>v*1000).join(',');
   function zoom(factor:number) {
     setBounds(current=>{
       const [w,s,e,n] = current || rendered!;
@@ -161,6 +163,8 @@ export function Cartography({photos,close}:{photos:Photo[];close:()=>void}) {
           onClick={()=>{setMode(key);setPanel('map');setDrag(undefined);}}><Icon size={17}/><span>{label}</span></button>)}
       </nav>
       <div className="spacer"/>
+      {project&&<button className="primary ct-apply" disabled={saving||!Number.isInteger(+width)||+width<64||+width>4096}
+        onClick={()=>project.apply(layers,{format,crs:format==='tif'?crs:'EPSG:4326',width:+width,bounds:bounds??null})}>اعمال در پروژه</button>}
       <button className="plain ct-toggle" title="فهرست لایه‌ها" onClick={()=>setPanel(panel==='layers'?'map':'layers')}><Layers3 size={18}/></button>
       <button className="plain ct-toggle" title="پنل خروجی" onClick={()=>setPanel(panel==='output'?'map':'output')}><Download size={18}/></button>
       <button className="plain" aria-label="بستن نقشه‌نگاری" onClick={close}><X size={20}/></button>
@@ -190,7 +194,7 @@ export function Cartography({photos,close}:{photos:Photo[];close:()=>void}) {
         {layers.length<8 && photos.length>layers.length && <select aria-label="افزودن لایه" value="" onChange={e=>{
           const p = photos.find(v=>v.id===Number(e.target.value));
           if (p) {setLayers([initLayer(p),...layers]);setSelected(p.id);}
-        }}><option value="">+ افزودن از میز کار</option>
+        }}><option value="">{project?'+ افزودن از پروژه':'+ افزودن از میز کار'}</option>
           {photos.filter(p=>!layers.some(l=>l.id===p.id)).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
         </select>}
         {groups.map(group=>{
@@ -251,12 +255,12 @@ export function Cartography({photos,close}:{photos:Photo[];close:()=>void}) {
             onPointerUp={finish} onPointerCancel={()=>setDrag(undefined)}>
             <img alt="ترکیب لایه‌ها" draggable={false} src={'data:image/png;base64,'+result.png}/>
             <svg aria-hidden="true" className="ct-lines" viewBox="0 0 1000 1000" preserveAspectRatio="none">
-              <polyline points={points.map(project).join(' ')} vectorEffect="non-scaling-stroke"/>
-              {points.length>2 && <polyline points={[points.at(-1)!,points[0]].map(project).join(' ')}
+              <polyline points={points.map(projectPoint).join(' ')} vectorEffect="non-scaling-stroke"/>
+              {points.length>2 && <polyline points={[points.at(-1)!,points[0]].map(projectPoint).join(' ')}
                 strokeDasharray="6 4" vectorEffect="non-scaling-stroke"/>}
               {drag && <polyline className="ct-crop" vectorEffect="non-scaling-stroke"
                 points={(mode==='crop' ? [drag.start,[drag.end[0],drag.start[1]],drag.end,[drag.start[0],drag.end[1]],drag.start]
-                  :[drag.start,drag.end]).map(p=>project(p as Point)).join(' ')}/>}
+                  :[drag.start,drag.end]).map(p=>projectPoint(p as Point)).join(' ')}/>}
             </svg>
             {points.map((p,i)=><i key={i} style={{left:normalized(p)[0]*100+'%',top:normalized(p)[1]*100+'%'}}/>)}
             {result.scale_m>0 && <span className="ct-scale" style={{width:100*result.scale_px/result.width+'%'}}>{distance(result.scale_m)}</span>}

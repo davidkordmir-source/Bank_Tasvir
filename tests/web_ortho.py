@@ -76,9 +76,10 @@ def check(browser, base):
         guide.locator("summary").click()
         output = panel.get_by_label("قالب خروجی")
         expect(output).to_have_value("tif")
-        expect(output.locator("option[value=jp2]")).to_be_enabled()
+        # Check HTMLOptionElement.disabled directly across Playwright versions.
+        expect(output.locator("option[value=jp2]")).to_have_js_property("disabled", False)
         if not drivers['ecw_write']:
-            expect(output.locator("option[value=ecw]")).to_be_disabled()
+            expect(output.locator("option[value=ecw]")).to_have_js_property("disabled", True)
         stage = panel.locator(".ortho-stage")
         preview = panel.get_by_role("button", name="پیش‌نمایش", exact=True)
         create = panel.get_by_role("button", name="تولید GeoTIFF")
@@ -172,7 +173,7 @@ def check(browser, base):
         panel.get_by_role("button", name="ارتوفوتوی آماده").click()
         expect(page.get_by_title("بستن کارگاه")).to_be_in_viewport()
         options = panel.get_by_label("افزودن ارتوفوتو")
-        expect(options.locator("option").filter(has_text="river.j2k")).to_be_disabled()
+        expect(options.locator("option").filter(has_text="river.j2k")).to_have_js_property("disabled", True)
         select_file(options, "pasture.JP2")
         expect(confirmed).not_to_be_checked()
         expect(preview).to_be_disabled()

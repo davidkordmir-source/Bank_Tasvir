@@ -61,7 +61,7 @@ CREATE TRIGGER IF NOT EXISTS update_bounds AFTER UPDATE OF west ON images BEGIN
 END;
 """
 BASE_SCHEMA = SCHEMA + districts.SCHEMA
-SCHEMA = BASE_SCHEMA + facets.SCHEMA + archive_index.SCHEMA + recovery.SCHEMA + """
+PREVIOUS_SCHEMA = BASE_SCHEMA + facets.SCHEMA + archive_index.SCHEMA + recovery.SCHEMA + """
 CREATE TABLE IF NOT EXISTS scan_progress(
     root_id INTEGER PRIMARY KEY REFERENCES roots(id), identity TEXT NOT NULL, total INTEGER NOT NULL,
     completed INTEGER NOT NULL, skipped INTEGER NOT NULL, ready INTEGER NOT NULL
@@ -71,6 +71,27 @@ CREATE TABLE IF NOT EXISTS scan_work(
     path TEXT NOT NULL, mtime INTEGER NOT NULL, size INTEGER NOT NULL, file_key TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS scan_order ON scan_work(root_id,seq);
+"""
+# Projects and receipts are additive. No triggers or indexes on the image
+# table, and no catalog-wide fingerprint pass on upgrade or launch.
+SCHEMA = PREVIOUS_SCHEMA + """
+CREATE TABLE IF NOT EXISTS work_projects(
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, revision INTEGER NOT NULL,
+    created TEXT NOT NULL, modified TEXT NOT NULL, images INTEGER NOT NULL,
+    outputs INTEGER NOT NULL, document TEXT NOT NULL, bindings TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS projects_recent ON work_projects(modified DESC,id);
+CREATE TABLE IF NOT EXISTS processing_runs(
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, tool TEXT NOT NULL,
+    version TEXT NOT NULL, started TEXT NOT NULL, finished TEXT NOT NULL, phase TEXT NOT NULL,
+    label TEXT NOT NULL, record TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS processing_files(
+    run INTEGER NOT NULL REFERENCES processing_runs(seq) ON DELETE CASCADE,
+    role TEXT NOT NULL, image INTEGER, sha256 TEXT
+);
+CREATE INDEX IF NOT EXISTS history_image ON processing_files(image,run DESC) WHERE image IS NOT NULL;
+CREATE INDEX IF NOT EXISTS history_digest ON processing_files(sha256,role,run DESC) WHERE sha256 IS NOT NULL;
 """
 UPSERT = f"""
     INSERT INTO images({','.join(FIELDS)},added) VALUES({','.join('?' for _ in FIELDS)},unixepoch())
@@ -127,6 +148,14 @@ def connection(path):
 
 def initialize(path, atlas):
     recovery.apply_pending(path)
+    if str(path) != ":memory:" and local_output(Path(path).absolute()).exists():
+        with connection(path) as old:
+            names = {r[0] for r in old.execute(
+                "SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('images','work_projects')")}
+        # Never change an existing catalog when the safety copy fails. Snapshot
+        # through SQLite so committed WAL pages are included, even on restart.
+        if names == {"images"}:
+            recovery.snapshot(path, recovery.base_folder(path), "پیش از ارتقا به ۱٫۲٫۴")
     with connection(path) as db:
         db.execute("PRAGMA journal_mode=WAL")
         columns = {r["name"] for r in db.execute("PRAGMA table_info(images)")}
@@ -154,7 +183,7 @@ def initialize(path, atlas):
                                  ("tally_add","tally_remove","tally_change","geo_change"))
             db.executescript(migration + SCHEMA)
         else:
-            db.executescript(SCHEMA)
+            db.executescript("BEGIN IMMEDIATE;" + SCHEMA)
         facets.initialize(db, rebuild=upgrade)
         seed_examples(db, atlas)
         db.execute("INSERT OR IGNORE INTO profile_state VALUES('generation', lower(hex(randomblob(16))))")

@@ -27,8 +27,10 @@ def exercise(root, capture):
         host.reload()
         m = host.map
         wait(lambda:len(host.items)==1 and m.selected and m.base)
-        m.pin = (10.4,45.6)
-        m.aoi = shp.box(10.2,45.5,10.6,45.7)
+        # Install both overlays through their owners. A live refresh rebuilds
+        # the canvas from the window model while the dialog is open.
+        host.pick(10.4,45.6)
+        host.set_region(shp.box(10.2,45.5,10.6,45.7), query=False)
         selection = m.selected,m.pin,m.aoi
         original = m.center,m.scale,m.destination
         m.setFocus()

@@ -372,6 +372,8 @@ class Scanner:
         self.ortho = Service(self)
         from .resolution import Service as ResolutionService
         self.resolution = ResolutionService(self)
+        from .projects import Manager
+        self.project_manager = Manager(self)
 
     def track(self,identifier,**values):
         with self.lock:

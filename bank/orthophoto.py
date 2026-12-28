@@ -357,6 +357,8 @@ class Service:
             raise InterruptedError
 
     def run(self,body):
+        from .provenance import Receipt
+        receipt = Receipt(self.scanner.database, "check" if body["action"] == "check" else "ortho", body) if body["action"] != "preview" else None
         try:
             self.check()
             if body['action']=='check':
@@ -367,10 +369,15 @@ class Service:
                 result, signature, self.product = prepare(self.scanner,self.folder,body,self.previous,
                                                            self.progress,self.check)
                 self.previous = (self.state['job'],signature) if body['action']=='preview' else None
+            warning = receipt.finish("done", result) if receipt else ""
+            if warning:
+                result["warnings"] = [*result.get("warnings", []), warning]
             with self.lock:
-                self.state.update(phase='done',progress=100,result=result,message="انجام شد")
+                self.state.update(phase='done',progress=100,result=result,message=warning or "انجام شد")
             return
         except InterruptedError:
+            if receipt:
+                receipt.finish('cancelled')
             with self.lock:
                 self.state.update(phase='cancelled',message="کار لغو شد.")
             return
@@ -380,5 +387,7 @@ class Service:
                 message = BAD
         except Exception:
             message = "پردازش انجام نشد. سلامت فایل تصویر، مبنای مختصات، دسترسی به پوشه و فضای دیسک را بررسی کنید."
+        if receipt and receipt.finish("failed"):
+            message += " • ثبت شناسنامه انجام نشد."
         with self.lock:
             self.state.update(phase='failed',message=message)

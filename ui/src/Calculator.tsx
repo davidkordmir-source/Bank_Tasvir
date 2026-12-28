@@ -10,7 +10,8 @@ type Sample={
   png:string;min:number|null;max:number|null;valid:number;
   preview_x:number;preview_y:number;preview_width:number;preview_height:number;
 };
-type Args={photos:Photo[];board:Photo[];pageItems:Photo[];picked?:Photo;revision:number;active:boolean;
+export type BatchRecipe={formula:string;format:string};
+type Args={recipe?:BatchRecipe;photos:Photo[];board:Photo[];pageItems:Photo[];picked?:Photo;revision:number;active:boolean;
   collections:{id:number;name:string}[];busy:boolean;enqueue:(args:object)=>Promise<void>;
   sources:()=>void;open:(photo:Photo)=>void};
 const value=(n:number|null)=>n===null?'بدون داده':String(n);
@@ -91,14 +92,14 @@ function SampleImage({sample,native=false,pick}:{sample:Sample;native?:boolean;p
   </div>;
 }
 
-export function Calculator({photos,board,pageItems,picked,revision,active,collections,busy,enqueue,sources,open}:Args) {
+export function Calculator({recipe,photos,board,pageItems,picked,revision,active,collections,busy,enqueue,sources,open}:Args) {
   const [id,setId]=useState(picked?.id);
-  const [formula,setFormula]=useState('B1');
-  const [applied,apply]=useState<{formula:string;x?:number;y?:number;scene?:number}>({formula:'B1'});
+  const [formula,setFormula]=useState(recipe?.formula??'B1');
+  const [applied,apply]=useState<{formula:string;x?:number;y?:number;scene?:number}>({formula:recipe?'':'B1'});
   const [coords,setCoords]=useState(['','']);
   const [sample,setSample]=useState<Sample>();
   const [loading,setLoading]=useState(false),[error,setError]=useState('');
-  const [scope,setScope]=useState('single'),[format,setFormat]=useState('tif');
+  const [scope,setScope]=useState('single'),[format,setFormat]=useState(recipe?.format??'tif');
   const [jobError,setJobError]=useState('');
   const field=useRef<HTMLTextAreaElement>(null);
   const current=id===undefined?photos[0]:photos.find(p=>p.id===id);
@@ -108,7 +109,7 @@ export function Calculator({photos,board,pageItems,picked,revision,active,collec
     setCoords(['','']);setSample(undefined);
   },[current?.id]);
   useEffect(()=>{
-    if (!active||!current) return;
+    if (!active||!current||!applied.formula) return;
     const c=new AbortController();
     setLoading(true);setError('');setSample(undefined);
     const {formula,x,y,scene}=applied;

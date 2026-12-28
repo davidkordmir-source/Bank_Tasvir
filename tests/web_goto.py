@@ -101,6 +101,7 @@ def check(browser, catalog):
         page.reload()
         expect(button).to_be_visible()
         expect(marker).to_have_count(0)
+        page.goto("about:blank", wait_until="networkidle")
         page.unroute_all(behavior="wait")
         print("Hidden map recovery, mobile dialog and temporary marker lifetime passed")
 

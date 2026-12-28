@@ -239,7 +239,9 @@ class Workspace(BasemapControls):
         self.theme_btn = action("", "Blend", self.choose_theme, "ظاهر  •  Ctrl+T", "quiet")
         divider = label("", "separator")
         divider.setFixedSize(1, 21)
-        row(offline, self.live_status, divider, self.theme_btn, self.guide, spacing=7)
+        self.projects_btn = action("", "FolderTree", self.open_projects,
+                                   "مدیر پروژه‌ها و شناسنامهٔ پردازش  •  Ctrl+Shift+P", "quiet")
+        row(offline, self.live_status, divider, self.projects_btn, self.theme_btn, self.guide, spacing=5)
 
         self.panel, self.side = self.floating(12, "panel")
         self.stack = QStackedWidget()
@@ -751,6 +753,8 @@ class Workspace(BasemapControls):
             ("تغییر علاقه", self.star),
             ("انتخاب برای مقایسه", self.add_pair),
             ("مشخصات و مسیر فایل", self.properties),
+            ("مدیر پروژه‌ها", self.open_projects),
+            ("شناسنامه پردازش تصاویر", lambda: self.open_projects(True)),
         ]:
             entry = menu.addAction(name, callback)
             if callback in (self.locate, self.add_pair):
@@ -780,6 +784,8 @@ class Workspace(BasemapControls):
             ("Ctrl+G", self.film.click),
             ("Ctrl+Shift+G", self.open_studio),
             ("Ctrl+Shift+W", self.open_workbench),
+            ("Ctrl+Shift+P", self.open_projects),
+            ("Ctrl+Shift+H", lambda: self.open_projects(True)),
             ("Ctrl+Shift+U", self.open_ortho),
             ("Ctrl+Shift+R", self.open_resolution),
             ("Ctrl+Shift+J", self.open_coordinates),

@@ -2,7 +2,7 @@ import brand from '../../bank/data/brand.svg?url';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {
-  PanelsTopLeft, GalleryVerticalEnd, Orbit, ArrowDownToLine, ArrowDownWideNarrow, ChevronDown, ChevronLeft, ChevronRight, CircleHelp,
+  FolderOpen, PanelsTopLeft, GalleryVerticalEnd, Orbit, ArrowDownToLine, ArrowDownWideNarrow, ChevronDown, ChevronLeft, ChevronRight, CircleHelp,
   Cloud, CloudSun, Eye, EyeOff, ImageOff, PenLine, Scan as Draw, Settings2, Database, FolderPlus, Globe2, HardDrive, Images, LayoutGrid, List, MapPin, MapPinOff,
   Menu, PanelRightClose, RefreshCw, Search, SlidersHorizontal, Star, X, LocateFixed, CalendarDays, ShieldCheck,
 } from 'lucide-react';
@@ -77,7 +77,7 @@ function App() {
   const [mobileMenu, setMobileMenu] = useState(false);
   const [collapsed,setCollapsed] = useState(false);
   const [list, setList] = useState(false);
-  const [dialog, setDialog] = useState<'coordinates'|'workbench'|'studio'|'globe'|'region'|'quality'|'import'|'filter'|'help'|'gaps'|'compare'|'plan'|'change'|'time'|''>('');
+  const [dialog, setDialog] = useState<'projects'|'coordinates'|'workbench'|'studio'|'globe'|'region'|'quality'|'import'|'filter'|'help'|'gaps'|'compare'|'plan'|'change'|'time'|''>('');
   const [detail, setDetail] = useState<Photo | null>(null);
   const [focus, setFocus] = useState<Photo | null>(null);
   const [pin,setPin] = useState<Coordinate>();
@@ -328,6 +328,9 @@ function App() {
           {search ? <button className="plain" aria-label="پاک کردن جست‌وجو" onClick={() => setSearch('')}><X size={15}/></button> : <kbd>/</kbd>}
         </div>
         <div className="spacer"/>
+        <button className="secondary projects-link" title="مدیر پروژه‌ها و شناسنامهٔ پردازش" aria-label="مدیر پروژه‌ها" onClick={()=>setDialog('projects')}>
+          <FolderOpen size={18}/><span>پروژه‌ها</span>
+        </button>
         <button className="secondary wb-link" title="کارگاه پردازش" aria-label="کارگاه پردازش" onClick={()=>setDialog('workbench')}>
           <PanelsTopLeft size={18}/><span>کارگاه پردازش</span>
         </button>
@@ -502,7 +505,7 @@ function App() {
       if (hiddenReview) update(initial);
       setHiddenMap(false);setMobileMenu(false);setPin({...p});setDialog('');
     }}/>}
-    {dialog === 'workbench' && <Workbench summary={summary} revision={revision}
+    {(dialog === 'workbench'||dialog === 'projects') && <Workbench initial={dialog==='projects'?'projects':'mosaic'} summary={summary} revision={revision}
       photos={demo || hiddenReview ? [] : result?.items ?? []} focus={demo || hiddenReview ? undefined : focus ?? undefined}
       project={project?.key.startsWith('district:') ? project.key : undefined} area={filters.bbox}
       close={()=>setDialog('')} open={setDetail} sources={()=>setDialog('import')} refresh={refresh}/>}

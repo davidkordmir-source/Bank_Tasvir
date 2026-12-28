@@ -122,6 +122,7 @@ def check(browser, base):
         print('Map layout and export passed',flush=True)
         cart.get_by_label('بستن نقشه‌نگاری').click()
         st.get_by_label('بستن گالری').click()
+        p.goto("about:blank", wait_until="networkidle")
         p.unroute_all(behavior='wait')
     with launch(browser,catalog,offline_start=True) as (p,_):
         p.locator('.studio-link').click()
@@ -129,6 +130,7 @@ def check(browser, base):
         expect(p.locator('.st-catalog [role=status]')).to_contain_text('۲ تصویر',timeout=60000)
         p.get_by_title('میز کار',exact=True).click()
         expect(p.locator('.st-mark')).to_contain_text('رود')
+        p.goto("about:blank", wait_until="networkidle")
         p.unroute_all(behavior='wait')
     assert {f:f.read_bytes() for f in folder.iterdir()}==original
 

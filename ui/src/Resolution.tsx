@@ -90,15 +90,17 @@ function Comparison({r}:{r:Result}) {
   </>;
 }
 
-export function Resolution({active,photos,sources}:{active:boolean;photos:Photo[];sources:()=>void}) {
-  const [mode,setMode]=useState<Mode>('science'), [scale,zoom]=useState(2);
-  const [gpu,useGpu]=useState(false), [confirmed,confirm]=useState(false);
-  const [scenes,select]=useState<Photo[]>([]), [rows,setRows]=useState<Photo[]>([]), [output,deliver]=useState<Output>('tif');
+export type ResolutionRecipe={mode:Mode;scale:number;gpu:boolean;output:Output;limits:number[];bands:number[];focus:number[]};
+export function Resolution({active,photos,sources,recipe}:{active:boolean;photos:Photo[];sources:()=>void;recipe?:ResolutionRecipe}) {
+  const [mode,setMode]=useState<Mode>(recipe?.mode??'science'), [scale,zoom]=useState(recipe?.scale??2);
+  const [gpu,useGpu]=useState(recipe?.gpu??false), [confirmed,confirm]=useState(false);
+  const [scenes,select]=useState<Photo[]>([]), [rows,setRows]=useState<Photo[]>([]), [output,deliver]=useState<Output>(recipe?.output??'tif');
   const [authorization,license]=useState(false), [write,grant]=useState(false);
-  const [limits,stretch]=useState(''), [bands,channels]=useState(''), [focus,pan]=useState(['50','50']);
+  const [limits,stretch]=useState(recipe?.limits.join(', ')??''), [bands,channels]=useState(recipe?.bands.join(', ')??'');
+  const [focus,pan]=useState(recipe?.focus.map(String)??['50','50']);
   const [caps,drivers]=useState<Drivers>(), [job,update]=useState<Job>(), [busy,block]=useState(false);
   const [error,warn]=useState(''), [preview,approved]=useState(''), [reload,refresh]=useState(0);
-  const stage=useRef<HTMLDivElement>(null), tracked=useRef<string|null>(null);
+  const stage=useRef<HTMLDivElement>(null), tracked=useRef<string|null>(recipe?'':null);
   const options=new Map([...rows,...photos,...scenes].filter(eligible).map(p=>[p.id,p]));
   const multi=mode==='multi', ai=mode==='ai', running=job?.phase==='running', locked=busy||running;
   const r=job?.result, needsECW=scenes.some(p=>/\.ecw$/i.test(p.name));

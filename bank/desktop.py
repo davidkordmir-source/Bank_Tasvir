@@ -75,6 +75,7 @@ class Window(RegionControls, Workspace, QMainWindow):
         self.items = []
         self.studio = None
         self.workbench = None
+        self.projects_dialog = None
         self.ortho_dialog = self.resolution_dialog = None
         self.goto_dialog = None
         self.build_workspace()
@@ -116,6 +117,20 @@ class Window(RegionControls, Workspace, QMainWindow):
         self.goto_dialog.show()
         self.goto_dialog.raise_()
         self.goto_dialog.activateWindow()
+
+    def open_projects(self, history=False):
+        from .native_projects import ProjectManager
+        if self.projects_dialog is None:
+            self.projects_dialog = ProjectManager(self, history)
+            self.projects_dialog.finished.connect(lambda *_: setattr(self, "projects_dialog", None))
+        dialog = self.projects_dialog
+        if dialog.isMinimized():
+            dialog.showNormal()
+        if not dialog.busy:
+            dialog.tabs.setCurrentIndex(int(history))
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def open_workbench(self):
         from .native_workbench import Workbench
@@ -172,6 +187,7 @@ class Window(RegionControls, Workspace, QMainWindow):
             "راهنما",
             "Ctrl+S ذخیره یا مدیریت محدوده • پس از رسم کادر، انتخاب شیپ یا GeoJSON\n"
             "Ctrl+T ظاهر  •  Ctrl+I تصویر روی نقشه  •  F11 تمام‌صفحه  •  Esc بستن پنل یا توقف\n"
+            "Ctrl+Shift+P مدیر پروژه‌ها  •  Ctrl+Shift+H شناسنامهٔ پردازش تصاویر\n"
             "Ctrl+Shift+G استودیوی آرشیو، خط زمان، بازبینی، میز کار و سلامت پوشه‌ها\n"
             "Ctrl+Shift+R افزایش وضوح تک‌تصویری، چندتصویری و علمی\n"
             "Ctrl+Shift+U تولید ارتوفوتو، موزاییک و کنترل کیفیت\n"
@@ -212,6 +228,11 @@ class Window(RegionControls, Workspace, QMainWindow):
         running = state["phase"] == "running"
         if not running:
             self.poll.stop()
+            # A live refresh may have shown the finished scan already. Keep
+            # the user's selection when the progress timer catches up.
+            index = self.table.currentRow()
+            if 0 <= index < len(self.items):
+                self.keep_selected = self.items[index]["id"]
             self.revision = state["revision"]
             self.reload()
         phase = {
@@ -786,6 +807,9 @@ class Window(RegionControls, Workspace, QMainWindow):
     def closeEvent(self, event):
         if self.archive.pending and self.archive.pending[2] in ("hide", "restore", "recycle"):
             self.feedback("تا پایان عملیات فایل صبر کنید.")
+            event.ignore()
+            return
+        if self.projects_dialog and not self.projects_dialog.close():
             event.ignore()
             return
         if self.studio and not self.studio.close():

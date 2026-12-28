@@ -6,8 +6,8 @@ from unittest.mock import patch
 import numpy as np
 from PySide6.QtCore import QTimer
 
-from bank.native_basemap import TileOptions
 from desktop_smoke import QApplication, QFileDialog, QInputDialog, Window, style, wait
+from bank.native_basemap import TileOptions
 from tile_fixtures import PIXELS, tree, mb, gpkg, pm
 
 

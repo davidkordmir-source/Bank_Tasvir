@@ -143,15 +143,18 @@ function Report({result:r}:{result:Product}) {
   </>;
 }
 
-export function Orthophoto({active,photos,sources}:{active:boolean;photos:Photo[];sources:()=>void}) {
-  const [mode,setMode]=useState<Mode>('rpc'), [rows,setRows]=useState<Photo[]>([]);
+export type OrthoRecipe={mode:Mode;output:Output;method:string;epsg:number;pixel:number};
+export function Orthophoto({active,photos,sources,recipe}:{active:boolean;photos:Photo[];sources:()=>void;recipe?:OrthoRecipe}) {
+  const [mode,setMode]=useState<Mode>(recipe?.mode??'rpc'), [rows,setRows]=useState<Photo[]>([]);
   const [scenes,setScenes]=useState<Photo[]>([]), [dem,setDem]=useState<Photo>();
   const [rpc,setRpc]=useState(''), [confirmed,confirm]=useState(false);
   const [formats,setFormats]=useState<Formats>(), [formatError,setFormatError]=useState(false);
   const [licensed,setLicensed]=useState(false);
-  const [output,setOutput]=useState<Output>('tif'), [writeLicence,setWriteLicence]=useState(false);
+  const [output,setOutput]=useState<Output>(recipe?.output??'tif'), [writeLicence,setWriteLicence]=useState(false);
   const [rpcValid,setRpcValid]=useState(true);
-  const [epsg,setEpsg]=useState(''), [pixel,setPixel]=useState(''), [method,setMethod]=useState('nearest');
+  const [epsg,setEpsg]=useState(String(recipe?.epsg||'')), [pixel,setPixel]=useState(String(recipe?.pixel||''));
+  const [method,setMethod]=useState(recipe?.method??'nearest');
+  const fresh=useRef(!!recipe);
   const [csv,setCsv]=useState(''), [job,setJob]=useState<Job>(), [preview,setPreview]=useState('');
   const [error,setError]=useState(''), [statusError,setStatusError]=useState('');
   const [busy,setBusy]=useState(false), [reload,refresh]=useState(0);
@@ -188,7 +191,8 @@ export function Orthophoto({active,photos,sources}:{active:boolean;photos:Photo[
       try {
         const next=await api<Job>('ortho',{action:'status'},c.signal);
         if (c.signal.aborted) return;
-        setJob(next);setStatusError('');
+        if (!fresh.current||next.phase==='running') setJob(next);
+        setStatusError('');
         if (next.phase!=='running') return;
       } catch(e) {if (c.signal.aborted) return;setStatusError((e as Error).message);}
       timer=window.setTimeout(poll,650);
@@ -208,7 +212,7 @@ export function Orthophoto({active,photos,sources}:{active:boolean;photos:Photo[
   };
   const send=async(action:'preview'|'start'|'check'|'cancel')=>{
     if (busy) return;
-    setBusy(true);setError('');
+    setBusy(true);setError('');fresh.current=false;
     try {
       let args:object={action,job:job?.job};
       if (action==='check') args={...args,checkpoints:csv};
