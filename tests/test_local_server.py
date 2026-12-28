@@ -57,6 +57,21 @@ class LocalBoundary(unittest.TestCase):
         self.assertEqual(self.request(body='{"path":"https://external.invalid/map.png"}', **ok)[0], 400)
         self.assertEqual(self.request(body='{"path":""}', **ok)[0], 200)
 
+    def test_local_coordinate_entry(self):
+        headers = {"X-Bank-Tasvir":"1","Content-Type":"application/json",
+                   "Origin":f"http://127.0.0.1:{self.server.server_port}"}
+        path = "/api/coordinates"
+        body = json.dumps(dict(text="۳۹N ۵۰۰۰۰۰ ۰",format="utm",order="auto"))
+        self.assertEqual(self.request(path,body,**{**headers,"Origin":"https://external.invalid"})[0],403)
+        self.assertEqual(self.request(path,body)[0],403)
+        status,h,result = self.request(path,body,**headers)
+        self.assertEqual(status,200,result)
+        self.assertEqual(h["Cache-Control"],"no-store")
+        self.assertAlmostEqual(json.loads(result)["lon"],51,places=6)
+        self.assertAlmostEqual(json.loads(result)["lat"],0,places=6)
+        for text in ("12 34","EPSG:4326 1 2","https://external.invalid/grid","0"*32000):
+            self.assertEqual(self.request(path,json.dumps(dict(text=text,order="auto")),**headers)[0],400)
+
     def test_linked_catalog_and_preview_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "target"

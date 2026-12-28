@@ -1,0 +1,51 @@
+.map-sources .coordinate-open {color:#b0f4e3;background:#102e36ed}
+.coordinate-result,.coordinate-form details {
+  margin:12px 0;padding:10px 13px;border:1px solid #2d485e;border-radius:11px;background:#0a1828
+}
+.coordinate-form input,.coordinate-form bdi,.coordinate-pin bdi {font-family:ui-monospace,Consolas,monospace}
+.coordinate-form input[aria-invalid=true]{border-color:#fa978d}
+.coordinate-fields,.coordinate-actions,.coordinate-result h3,.coordinate-result div,.coordinate-form details button,.coordinate-last {
+  display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap
+}
+.coordinate-fields>* {flex:1;min-width:132px}
+.coordinate-fields span,.coordinate-form small {font-size:12px;color:var(--muted)}
+.coordinate-form small {display:block;margin-top:12px}
+.coordinate-form summary {cursor:pointer;color:var(--mint);font-size:13px}
+.coordinate-form details button,.coordinate-last {
+  color:var(--soft);width:100%;margin-top:7px;white-space:normal;text-align:right;font-size:13px
+}
+.coordinate-form details button:hover,.coordinate-last:hover {color:var(--mint)}
+.coordinate-actions {margin-top:15px}
+.coordinate-actions .primary {flex:1}
+.coordinate-form .coordinate-result h3 {margin-top:0;font-size:14px;justify-content:flex-start}
+.coordinate-result h3 bdi {margin-right:auto;font-size:12px}
+.coordinate-result div {padding-block:6px;border-top:1px solid #243b4f;margin-top:6px;font-size:13px}
+.coordinate-result div span {color:var(--soft)}
+.coordinate-result bdi,.coordinate-last bdi {overflow-wrap:anywhere}
+.map .coordinate-marker {background:#ffc870;border:3px solid #152130;border-radius:50%;
+  box-shadow:0 0 0 2px #fff,0 0 0 7px #ffbd553f,0 2px 6px #000;pointer-events:none}
+.coordinate-pin {
+  position:absolute;right:16px;top:62px;z-index:470;display:flex;align-items:center;gap:4px;
+  max-width:calc(100% - 90px);background:#0b1929f5;border:1px solid #aebdd24d;padding:2px 5px;
+  box-shadow:0 4px 12px #0004;border-radius:9px
+}
+.coordinate-pin button {font-size:12px;height:29px;padding-inline:5px;border-radius:6px}
+.coordinate-pin button:hover {background:var(--hover)}
+.coordinate-pin svg {color:#ffc870}
+@container (width < 790px) {
+  .map-sources .coordinate-open span {display:none}
+  .map-sources .coordinate-open {padding:0;width:35px}
+  .map-sources .planet-button small {display:none}
+}
+@container (width < 530px) {
+  .coordinate-pin {right:9px;top:56px}
+  .coordinate-pin bdi,.map-sources .planet-button span {display:none}
+  .map-sources .planet-button {width:35px}
+  .map-sources .shape-button {font-size:0;gap:0;width:35px}
+}
+@container (height < 260px) {
+  .coordinate-pin bdi {display:none}
+}
+@container (height < 260px) and (width < 890px) {
+  .map-tools {top:auto;bottom:9px;left:9px}
+}

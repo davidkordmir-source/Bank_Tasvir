@@ -18,6 +18,7 @@ import './style.css';
 import {Studio} from './Studio';
 import {GlobeDialog} from './Globe';
 import {Workbench} from './Workbench';
+import {Coordinate, Coordinates} from './Coordinates';
 
 const flags = import.meta.glob('../../node_modules/flag-icons/flags/4x3/*.svg', {eager:true, import:'default', query:'?url'});
 
@@ -74,9 +75,10 @@ function App() {
   const [mobileMenu, setMobileMenu] = useState(false);
   const [collapsed,setCollapsed] = useState(false);
   const [list, setList] = useState(false);
-  const [dialog, setDialog] = useState<'workbench'|'studio'|'globe'|'region'|'quality'|'import'|'filter'|'help'|'gaps'|'compare'|'plan'|'change'|'time'|''>('');
+  const [dialog, setDialog] = useState<'coordinates'|'workbench'|'studio'|'globe'|'region'|'quality'|'import'|'filter'|'help'|'gaps'|'compare'|'plan'|'change'|'time'|''>('');
   const [detail, setDetail] = useState<Photo | null>(null);
   const [focus, setFocus] = useState<Photo | null>(null);
+  const [pin,setPin] = useState<Coordinate>();
   const [destination, setDestination] = useState<Bounds | null>(null);
   const [timePick,setTimePick]=useState(false);
   const [place,setPlace]=useState<Place>();
@@ -136,6 +138,7 @@ function App() {
   function changeArchive(value: boolean) {
     localStorage.setItem('bank-archive', value ? 'demo' : 'local');
     setDemo(value);
+    setPin(undefined);
     setTimePick(false);
     setPair([]);
     setSort('recent');
@@ -154,6 +157,9 @@ function App() {
     const key = (e: KeyboardEvent) => {
       if (document.querySelector('dialog')) return;
       if (e.key === 'Escape') { setMobileMenu(false); setExpanded(false); }
+      if (!e.ctrlKey && !e.shiftKey && e.altKey && !e.metaKey && e.code==='KeyJ' && !document.querySelector('.atlas.drawing')) {
+        e.preventDefault();setDialog('coordinates');
+      }
       if (e.key === 'F1') {e.preventDefault(); setDialog('help');}
       if (e.key === '/' && !(e.target instanceof HTMLInputElement) && document.activeElement !== input.current) {
         e.preventDefault();
@@ -367,6 +373,7 @@ function App() {
     </aside>
     <main className={expanded ? 'expanded' : hiddenMap ? 'no-map' : ''}>
       {demo !== undefined && <AtlasMap drawRequest={drawRequest} windows={!!scan?.windows} categories={{items:summary?.districts ?? [],saved}} query={query} onProject={loadProject} bbox={filters.bbox} project={project?.geometry} focus={focus} expanded={expanded}
+        pin={pin} clearPin={()=>setPin(undefined)} coordinates={()=>setDialog('coordinates')}
         destination={destination} highlighted={highlighted} onHighlight={setHighlighted} picking={!!pickFor||timePick} timePick={timePick} onPick={(latlng,radius) => {
           if(timePick) {
             setTimePick(false);
@@ -467,6 +474,9 @@ function App() {
         </div>
       </div>
     </main>
+    {dialog === 'coordinates' && <Coordinates previous={pin} close={()=>setDialog('')} go={p=>{
+      setHiddenMap(false);setMobileMenu(false);setPin({...p});setDialog('');
+    }}/>}
     {dialog === 'workbench' && <Workbench summary={summary} revision={revision}
       photos={demo ? [] : result?.items ?? []} focus={demo ? undefined : focus ?? undefined}
       project={project?.key.startsWith('district:') ? project.key : undefined} area={filters.bbox}

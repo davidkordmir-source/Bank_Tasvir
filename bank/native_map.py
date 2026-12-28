@@ -214,6 +214,7 @@ class Map(QWidget):
         self.drag = None
         self.box = False
         self.selected = self.pin = None
+        self.destination = None
         self.setMinimumSize(320, 190)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -227,6 +228,43 @@ class Map(QWidget):
         self.raster.close()
         self.worker.close()
         self.streets.close()
+
+    def go_to(self, lon, lat, *, keep_scale=False):
+        # A temporary navigation pin has no relationship to image geotags,
+        # time-machine clicks, the active selection or any saved region.
+        if not (-180 <= lon <= 180 and -90 <= lat <= 90):
+            raise ValueError("مختصات خارج از گسترهٔ زمین است.")
+        self.motion.stop()
+        self.destination = self.center = (lon, lat)
+        if not keep_scale:
+            self.scale = max(self.scale, min(self.width()/2.6, self.height()/1.4))
+        self.refresh()
+
+    def clear_destination(self):
+        self.destination = None
+        self.update()
+
+    def draw_destination(self, p):
+        pos = self.xy(*self.destination)
+        if not QRectF(self.rect()).contains(pos):
+            return
+        p.save()
+        p.translate(pos)
+        # Keep the tip on the exact point while staying readable at the top.
+        if pos.y() < 42:
+            p.rotate(180)
+        drop = QPainterPath(QPointF(0, 0))
+        drop.cubicTo(-3, -6, -13, -13, -13, -23)
+        drop.cubicTo(-13, -40, 13, -40, 13, -23)
+        drop.cubicTo(13, -13, 3, -6, 0, 0)
+        p.setBrush(QColor("#ffbc57"))
+        for color, width in (("#fff5df", 4), ("#142033", 2)):
+            p.setPen(QPen(QColor(color), width))
+            p.drawPath(drop)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#142033"))
+        p.drawEllipse(QPointF(0, -23), 5, 5)
+        p.restore()
 
     def world_view(self):
         self.motion.stop()
@@ -611,6 +649,8 @@ class Map(QWidget):
             for y, x, k in self.points:
                 p.setBrush(QColor(["#168570", "#2173cf", "#686878", "#e34829"][k]))
                 p.drawEllipse(self.xy(x, y), 3, 3)
+            if self.destination is not None:
+                self.draw_destination(p)
             if self.drag is not None and self.selecting:
                 p.setPen(QPen(QColor("#ef8224"), 2))
                 p.setBrush(Qt.NoBrush)

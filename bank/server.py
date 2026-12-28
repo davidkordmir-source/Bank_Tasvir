@@ -238,6 +238,11 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
                 raise ValueError("درخواست نامعتبر است.")
+            if path == "/api/coordinates":
+                from . import coordinates
+                with self.server.previews.workers:
+                    result = coordinates.convert(body)
+                return self.json(result)
             if path == "/api/batch":
                 return self.json(self.server.scanner.batch.request(body))
             if path == "/api/maintenance":

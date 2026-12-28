@@ -1,11 +1,12 @@
 import {useEffect, useRef, useState} from 'react';
 import {Check, ChevronDown, Globe2, Crosshair, Layers, MapPinned, Maximize, Minus,
-  Minimize, Plus, Scan, X, ImagePlus, LocateFixed, Mountain, Map, Satellite} from 'lucide-react';
+  Minimize, Plus, Scan, X, MapPin, ImagePlus, LocateFixed, Mountain, Map, Satellite} from 'lucide-react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {addLinework, rasterBounds, relief, satellite, world} from './atlas';
 import {Basemap, BasemapDialog} from './BasemapDialog';
 import {mapMotion} from './mapMotion';
+import type {Coordinate} from './Coordinates';
 import type {Categories} from './Districts';
 import {addStreets, extent, Pack} from './streets';
 import type {Planet} from './planet';
@@ -16,6 +17,9 @@ import {api, Bounds, Group, num, Photo, sprite} from './model';
 
 type Props = {
   drawRequest:number;
+  pin?: Coordinate;
+  clearPin:()=>void;
+  coordinates:()=>void;
   windows:boolean;
   categories:Categories;
   query: string;
@@ -189,6 +193,14 @@ export function AtlasMap(props: Props) {
   const callbacks = useRef(props);
   callbacks.current = props;
 
+  function centerPin(pin:Coordinate) {
+    const map=mapRef.current!;
+    map.stop();
+    map.invalidateSize({animate:false,pan:false});
+    // Retain a more detailed zoom and let the existing world bounds constrain the view.
+    map.setView([pin.lat,pin.lon], Math.max(9,map.getZoom()), {animate:false});
+  }
+
   function showSource(next: Basemap) {
     setSource(next);
     setBase('satellite');
@@ -216,7 +228,7 @@ export function AtlasMap(props: Props) {
     const controller = new AbortController();
     api<Basemap>('basemap',undefined,controller.signal).then(config => {
       if (controller.signal.aborted) return;
-      if (config.available && config.custom) showSource(config);
+      if (config.available && config.custom && !callbacks.current.pin) showSource(config);
       else setSource(config);
     }).catch(() => {if (!controller.signal.aborted) setTileError(true);});
     relief().addTo(map);
@@ -381,6 +393,18 @@ export function AtlasMap(props: Props) {
     return () => { layer.remove(); };
   }, [props.focus]);
 
+  useEffect(()=>{
+    const map=mapRef.current!;
+    const pin=props.pin;
+    if (!pin) return;
+    centerPin(pin);
+    const marker=L.marker([pin.lat,pin.lon],{
+      icon:L.divIcon({className:'coordinate-marker',iconSize:[16,16],iconAnchor:[8,8]}),
+      keyboard:false,interactive:false,zIndexOffset:3000,
+    }).addTo(map);
+    return ()=>{marker.remove();};
+  },[props.pin]);
+
   useEffect(() => {
     if (!draw) return;
     const map = mapRef.current!;
@@ -475,7 +499,17 @@ export function AtlasMap(props: Props) {
       <button className={'planet-button'+(planet?' enabled':'')} title="تنظیم نقشهٔ جهان" onClick={()=>{
         setLayers(false);setConfigure(true);
       }}><Layers size={16}/><span>جزئیات جهان</span><small>{problem?'خطای فایل':planet?(planet.full?'فعال':'پوشش محدود'):'غیرفعال'}</small></button>
+      <button className="coordinate-open" aria-label="رفتن به مختصات" aria-keyshortcuts="Alt+J"
+        title="رفتن به مختصات (Alt+J)" disabled={draw||props.picking} onClick={props.coordinates}>
+        <MapPin size={17}/><span>مختصات</span>
+      </button>
     </div>
+    {props.pin&&<div className="coordinate-pin" role="group" aria-label="نشان موقت">
+      <button aria-label="بازگشت به نشان موقت" title={props.pin.decimal} onClick={()=>centerPin(props.pin!)}>
+        <MapPin size={15}/><bdi dir="ltr">{props.pin.decimal}</bdi>
+      </button>
+      <button title="حذف نشان موقت" aria-label="حذف نشان موقت" onClick={props.clearPin}><X size={15}/></button>
+    </div>}
     {editBase && <BasemapDialog current={source} windows={props.windows} close={()=>setEditBase(false)} apply={showSource}/>}
     {base === 'satellite' && (source?.error || tileError) &&
       <button className="source-warning" onClick={()=>setEditBase(true)}>تصویر پایه در دسترس نیست • بررسی منبع</button>}

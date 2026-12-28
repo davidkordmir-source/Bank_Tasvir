@@ -638,6 +638,8 @@ class Workspace(BasemapControls):
         ]:
             self.map_locate = action("", symbol, callback, tip, "quiet")
             layout.addWidget(self.map_locate)
+        self.goto_btn = action("", "MapPin", self.open_coordinates, "رفتن به مختصات  •  Ctrl+Shift+J", "quiet")
+        layout.addWidget(self.goto_btn)
         self.area_box, layout = self.floating(4)
         self.draw = action("", "SquareDashed", lambda: None, "رسم کادر  •  Shift و کشیدن", "quiet")
         self.draw.setCheckable(True)
@@ -683,6 +685,7 @@ class Workspace(BasemapControls):
             ("Ctrl+G", self.film.click),
             ("Ctrl+Shift+G", self.open_studio),
             ("Ctrl+Shift+W", self.open_workbench),
+            ("Ctrl+Shift+J", self.open_coordinates),
             ("Ctrl+Return", self.compare_flow),
             ("F1", self.help),
             ("F11", self.fullscreen),
@@ -886,8 +889,8 @@ class Workspace(BasemapControls):
         self.panel_title.setVisible(not tight)
         self.panel_heading.setText(("آرشیو تصاویر", "نقشه و لایه‌ها", "تحلیل مکانی")[self.stack.currentIndex()])
         self.panel.setGeometry(w - gap - 78 - side, top, side, h - top - gap - footer)
-        self.zoom_box.setGeometry(gap, top, 44, 188)
-        self.area_box.setGeometry(gap, top + 198, 44, 85 if self.region is not None else 44)
+        self.zoom_box.setGeometry(gap, top, 44, 224)
+        self.area_box.setGeometry(gap, top + 234, 44, 85 if self.region is not None else 44)
         right = w - gap if self.panel.isHidden() else self.panel.x() - 10
         self.gallery_box.setVisible(self.film.isChecked() and bool(self.items))
         bottom = h - gap - footer
@@ -899,9 +902,12 @@ class Workspace(BasemapControls):
         self.summary.setGeometry(w - gap - 294, bottom - 64, 294, 64)
         if self.summary.isVisible() and self.rail.geometry().bottom() >= bottom - 64:
             self.summary.move(w - gap - 372, bottom - 64)
-        self.source_box.setGeometry(gap, bottom - 44, 148, 44)
+        # Keep the location button and basemap selector separate when a
+        # filmstrip is open at minimum height.
+        source_x = gap + (52 if self.zoom_box.geometry().bottom() >= bottom - 50 else 0)
+        self.source_box.setGeometry(source_x, bottom - 44, 148, 44)
         self.region_box.setVisible(self.region is not None)
-        self.region_box.setGeometry(gap+156, bottom - 44, 166, 44)
+        self.region_box.setGeometry(source_x+156, bottom - 44, 166, 44)
         if self.area_box.geometry().bottom() >= self.source_box.y() - 6:
             self.area_box.move(gap + 52, top)
         self.raster_label.setGeometry(
