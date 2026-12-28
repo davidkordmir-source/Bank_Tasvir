@@ -25,10 +25,8 @@ BAD_DEM = "یک مدل ارتفاع تک‌باند با واحد متر و در
 
 
 def eligible(row):
-    return bool(row and row.get("sample") is None and not row.get("manual")
-                and row.get("geo_state") in ("native", None) and not row.get("error")
-                and row.get("lon") is not None and row.get("lat") is not None
-                and row.get("crs") and all(row.get(k) is not None for k in ("west", "east", "south", "north")))
+    from .facets import reliable
+    return reliable(row)
 
 
 def fit(bounds):

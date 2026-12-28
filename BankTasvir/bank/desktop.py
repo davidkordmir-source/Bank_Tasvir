@@ -19,9 +19,10 @@ from PySide6.QtWidgets import (
 from . import __version__, analysis, catalog, coverage, districts, observations, shapes
 from . import facets, quality
 from .geo import Atlas
+from .native_archive import ArchiveActions
 from .native_regions import RegionControls
 from .native_sources import SourcesDialog
-from .native_gallery import details, fa, key as image_key
+from .native_gallery import details, fa, key as image_key, tooltip
 from .native_tools import Difference, History
 from .native_ui import Worker, warn
 from .native_view import Photo
@@ -31,9 +32,11 @@ from .scan import Scanner
 
 
 def location(item):
+    if item.get("hidden"):
+        return "تصویر پنهان • بدون نمایش روی نقشه"
     if item.get("manual"):
         return "نقطهٔ دستی • فایل بدون مرجع"
-    if item.get("lon") is None or item.get("lat") is None:
+    if not item.get("mappable"):
         return "موقعیت نامشخص"
     area = "، ".join(filter(None,(item.get("country"),item.get("region")))) or "منطقهٔ نامشخص"
     if item.get("nearby"):
@@ -52,6 +55,7 @@ class Window(RegionControls, Workspace, QMainWindow):
         if prepared is None:
             catalog.initialize(self.db, self.atlas)
         self.scanner = Scanner(self.db, self.atlas)
+        self.archive = ArchiveActions(self)
         self.poll = QTimer(self, interval=350)
         self.poll.timeout.connect(self.scanning)
         # Manual progress and cancellation are independent of silent folder checks.
@@ -96,7 +100,11 @@ class Window(RegionControls, Workspace, QMainWindow):
             + "\n"
             + (item["error"] or "")
         )
+        report = dialog.addButton("گزارش بررسی و خطا…", QMessageBox.ActionRole)
+        dialog.setDefaultButton(dialog.addButton("بستن", QMessageBox.RejectRole))
         dialog.exec()
+        if dialog.clickedButton() is report:
+            self.archive.run(self, item, "report")
         dialog.deleteLater()
 
     def open_coordinates(self):
@@ -164,7 +172,8 @@ class Window(RegionControls, Workspace, QMainWindow):
             "Ctrl+Space انتخاب مقایسه  •  Ctrl+Enter مقایسه  •  Ctrl+1 نمای اصلی  •  Esc توقف\n"
             "روی تصویر دوبار کلیک کنید و در نمایشگر «۱:۱ واقعی» را بزنید. کلیک روی تصویر مقدار خام پیکسل را نشان می‌دهد.\n"
             "نتیجهٔ جست‌وجوی محدوده به ترتیب پوشش هندسی، وضوح و تاریخ است. نقاط نقشه مرکز تصاویر آرشیو با فیلتر متن و دسته‌اند.\n"
-            "برای ابزارهای کامل نسخهٔ کلاسیک مانند خروجی CSV، اصلاح دستی موقعیت و مدیریت چند لایه، برنامه را ببندید و Start-BankTasvir.cmd را جدا اجرا کنید.",
+            "راست‌کلیک روی تصویر برای نمایش در پوشه، گزارش بررسی، پنهان‌کردن و حذف • بازگردانی در فیلتر پنهان‌شده‌ها\n"
+            "برای ابزارهای نسخهٔ کلاسیک مانند خروجی CSV، برنامه را ببندید و Start-BankTasvir.cmd را جدا اجرا کنید.",
         )
 
     def folder(self):
@@ -279,16 +288,17 @@ class Window(RegionControls, Workspace, QMainWindow):
         self.search_job.start(work, lambda result: self.display(result, live))
 
     def display(self, result, live=False):
-        if live and self.map.selected:
-            self.keep_selected = self.map.selected[0]
+        previous = self.table.currentRow()
+        if live and 0 <= previous < len(self.items):
+            # Keep the selected review item even when it has no map marker.
+            self.keep_selected = self.items[previous]["id"]
             if self.map.source_row and not any(
                 r["id"] == self.keep_selected for r in result["items"]
             ):
                 # Never silently replace a displayed raster with a different image.
                 self.image_mode(False)
         counts = result["counts"]
-        for i, key in enumerate(quality.LABELS):
-            title = quality.LABELS[key]
+        for i, (key, title) in enumerate(quality.LABELS.items()):
             if key in ("cloudy", "estimated"):
                 title += " ≥ " + fa(counts["threshold"]) + "٪"
             count = counts["total" if key=="all" else key]
@@ -306,7 +316,7 @@ class Window(RegionControls, Workspace, QMainWindow):
         self.table.setRowCount(len(self.items))
         for i, row in enumerate(self.items):
             item = QTableWidgetItem(row["name"] + "  " + details(row))
-            item.setToolTip(row["path"] + "\n" + location(row) + "\n" + details(row) + "\n" + quality.caption(row))
+            item.setToolTip(tooltip(row["path"] + "\n" + location(row) + "\n" + details(row) + "\n" + quality.caption(row)))
             self.table.setItem(i, 0, item)
         self.table.blockSignals(False)
         self.gallery.set_rows()
@@ -344,7 +354,9 @@ class Window(RegionControls, Workspace, QMainWindow):
         rows = []
         for identifier in self.pair:
             try:
-                rows.append(self.row(identifier))
+                row = self.row(identifier)
+                if facets.reliable(row):
+                    rows.append(row)
             except ValueError:
                 # A file can disappear between a user action and the next UI tick.
                 continue
@@ -363,7 +375,9 @@ class Window(RegionControls, Workspace, QMainWindow):
             ).fetchone()
             if not row:
                 raise ValueError("تصویر دیگر در آرشیو وجود ندارد.")
-            return dict(row)
+            item = dict(row)
+            item["mappable"] = facets.reliable(item)
+            return item
 
     def select(self):
         self.focus = None
@@ -377,28 +391,29 @@ class Window(RegionControls, Workspace, QMainWindow):
                 # The file disappeared after the current page was queried.
                 pass
         if item:
-            self.focus = analysis.footprint(item)
-            self.map.selected = item["id"], Path(item["name"]).stem
+            if facets.reliable(item):
+                self.focus = analysis.footprint(item)
+                self.map.selected = item["id"], Path(item["name"]).stem
             self.gallery.setCurrentRow(i)
             self.title.setText(
                 self.title.fontMetrics().elidedText(
                     Path(item["name"]).stem, Qt.ElideMiddle, self.panel.width() - 140
                 )
             )
-            self.title.setToolTip(item["path"])
+            self.title.setToolTip(tooltip(item["path"]))
             self.title.setAccessibleName(item["name"])
             info = f"{item['width'] or '—'} × {item['height'] or '—'}    •    {item['crs'] or 'بدون مرجع'}    •    {item['bands'] or '—'} باند"
             quality_note = fa(quality.caption(item))
             if item["geo_state"] == "failed":
                 quality_note = "خطای خواندن  •  Alt+Enter برای جزئیات"
-            elif item["manual"] or item["geo_state"] in ("missing","invalid"):
+            elif not item["mappable"] and not item["hidden"]:
                 quality_note = "بدون مختصات فایل  ·  " + quality_note
             self.place.setText(self.place.fontMetrics().elidedText(location(item), Qt.ElideRight, self.panel.width()-56))
-            self.place.setToolTip(location(item))
+            self.place.setToolTip(tooltip(location(item)))
             self.meta.setText(quality_note)
-            self.meta.setToolTip((item["error"] or info) + "\n" + quality_note)
+            self.meta.setToolTip(tooltip((item["error"] or info) + "\n" + quality_note))
         if self.image_btn.isChecked():
-            if self.map.selected and item["crs"] and not item["manual"] and not item["error"]:
+            if self.map.selected and facets.reliable(item):
                 source = self.map.source_row
                 if not source or image_key(source) != image_key(item):
                     self.map.display_source(item)
@@ -419,7 +434,7 @@ class Window(RegionControls, Workspace, QMainWindow):
 
     def locate(self):
         row = self.row()
-        if row["lon"] is None:
+        if not facets.reliable(row):
             return warn(self, "تصویر فاقد موقعیت است.")
         self.map.fit(
             self.focus.bounds
@@ -612,6 +627,8 @@ class Window(RegionControls, Workspace, QMainWindow):
 
     def add_pair(self):
         item = self.row()
+        if not facets.reliable(item):
+            return self.feedback("برای مقایسه، تصویر فعال با مرجع مکانی معتبر انتخاب کنید.")
         if item["id"] in self.pair:
             self.pair.remove(item["id"])
         else:
@@ -755,6 +772,10 @@ class Window(RegionControls, Workspace, QMainWindow):
         self.feedback("درخواست توقف ثبت شد")
 
     def closeEvent(self, event):
+        if self.archive.pending and self.archive.pending[2] in ("hide", "restore", "recycle"):
+            self.feedback("تا پایان عملیات فایل صبر کنید.")
+            event.ignore()
+            return
         if self.studio and not self.studio.close():
             event.ignore()
             return

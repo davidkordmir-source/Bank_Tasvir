@@ -218,8 +218,15 @@ def verify(db,update):
     db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH,64*BLOCK)
     with catalog.connection(":memory:") as template:
         template.executescript(catalog.SCHEMA)
-        if schema(db)!=schema(template):
-            raise ValueError(FORMAT_ERROR)
+        current = schema(db)
+        if current != schema(template):
+            # Also accept the exact published 0.18.1 schema. It contains no
+            # exclusion flags and is migrated on first open, with roots paused.
+            import hashlib
+            import json
+            fingerprint = hashlib.sha256(json.dumps(sorted(current.items()), sort_keys=True).encode()).hexdigest()
+            if fingerprint != "ece6d5ff7f68804f09bcf075b0266a1f0ee7b6ef6250920138b72ce8c3c014b5":
+                raise ValueError(FORMAT_ERROR)
     # No imported triggers, views or extensions. The known RTree tables are
     # required by the catalog triggers when writing paused sources below.
     db.execute("PRAGMA trusted_schema=ON")

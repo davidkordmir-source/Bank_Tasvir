@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import quality
+from .facets import reliable
 from .native_gallery import fa, icon, readable, tooltip
 from .native_workspace import Picker, action, flexible, label, page, row
 
@@ -110,7 +111,8 @@ class Inspector(QWidget):
         layout.setSpacing(7)
         self.name = flexible(label("تصویری انتخاب کنید", "heading"))
         self.globe = action("", "Earth", owner.globe, "روی کرهٔ سه‌بعدی", "quiet")
-        row(layout, self.name, self.globe)
+        self.file_actions = action("", "FolderOpen", owner.file_menu, "نمایش در پوشه، گزارش و مدیریت تصویر", "quiet")
+        row(layout, self.name, self.file_actions, self.globe)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -168,8 +170,9 @@ class Inspector(QWidget):
         self.path.setText(item["path"] if item else "")
         self.path.setToolTip(tooltip(self.path.text()))
         self.native.setEnabled(readable(item))
-        self.globe.setEnabled(bool(item and item.get("has_outline") and
-                                   not item.get("manual") and not item.get("error")))
+        self.globe.setEnabled(reliable(item))
+        for control in (self.pin, self.review):
+            control.setEnabled(bool(item and not item.get("hidden")))
         self.review.setText("بازگشت به صف بازبینی" if item and item.get("reviewed") else "بازبینی شد")
         if not item:
             self.quality.clear()
@@ -177,7 +180,7 @@ class Inspector(QWidget):
                 value.setText("—")
             return
         missing = "نامشخص"
-        place = "، ".join(filter(None, [item.get("country"), item.get("region")]))
+        place = "، ".join(filter(None, [item.get("country"), item.get("region")])) if reliable(item) else missing
         res, copies = item.get("resolution"), item.get("copies", 0)
         fields = dict(
             acquired=fa(item.get("acquired") or missing), sensor=item.get("sensor"),
@@ -191,7 +194,9 @@ class Inspector(QWidget):
             self.values[name].setText(value or missing)
             self.values[name].setToolTip(tooltip(value or missing))
         status = fa(quality.caption(item))
-        if item.get("manual"):
+        if item.get("hidden"):
+            status = "پنهان • بدون نمایش روی نقشه\n" + status
+        elif item.get("manual"):
             status = "نقطهٔ دستی • فایل بدون مرجع\n" + status
         elif item.get("geo_state") in ("missing", "invalid"):
             status = "فاقد مختصات معتبر\n" + status

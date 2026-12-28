@@ -88,7 +88,7 @@ def stack(db,body):
         if layer.get("hidden") is True or number(layer.get("opacity",1),0,1)==0:
             continue
         item = db.execute(f"SELECT * FROM images WHERE id=? AND {studio.ACTIVE}",(int(layer["id"]),)).fetchone()
-        if not item or item["manual"] or item["geo_state"]!="native":
+        if not studio.facets.reliable(item):
             raise ValueError("لایه باید تصویر فعال با مختصات معتبر در خود فایل باشد.")
         bounds = extent([item[k] for k in ("west","south","east","north")])
         visible.append((dict(item),layer,bounds))

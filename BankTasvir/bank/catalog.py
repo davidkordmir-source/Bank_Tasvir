@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS images (
     country TEXT, region TEXT, iso TEXT, error TEXT, manual INTEGER,
     seen INTEGER, sample INTEGER, favorite INTEGER DEFAULT 0, date_source TEXT, outline TEXT, acquired TEXT,
     file_key TEXT, geo_state TEXT, cloud_pct REAL, cloud_source TEXT, nearby TEXT, distance_m REAL, sensor TEXT, digest TEXT, reviewed INTEGER NOT NULL DEFAULT 0,
-    added INTEGER NOT NULL DEFAULT 0, absent INTEGER NOT NULL DEFAULT 0
+    added INTEGER NOT NULL DEFAULT 0, absent INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS no_position ON images(id)
     WHERE root_id>0 AND (west IS NULL OR manual=1 OR crs IS NULL OR crs='');
@@ -142,8 +142,20 @@ def initialize(path, atlas):
         for name, definition in archive_index.COLUMNS.items():
             if columns and name not in columns:
                 db.execute(f"ALTER TABLE images ADD COLUMN {name} {definition}")
-        db.executescript(SCHEMA)
-        facets.initialize(db)
+        # Keep the migration marker (the column), partial indexes, triggers and
+        # cached counts in one transaction. An interruption can safely restart.
+        upgrade = bool(columns and "hidden" not in columns)
+        if upgrade:
+            indexes = ("cell_index active_recent cloud_index rgb_index unknown_index missing_index "
+                       "failed_index timeline undated_last by_sensor recently_added reviewed_rows same_size by_digest")
+            migration = "BEGIN IMMEDIATE; ALTER TABLE images ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;"
+            migration += "".join(f"DROP INDEX IF EXISTS {name};" for name in indexes.split())
+            migration += "".join(f"DROP TRIGGER IF EXISTS {name};" for name in
+                                 ("tally_add","tally_remove","tally_change","geo_change"))
+            db.executescript(migration + SCHEMA)
+        else:
+            db.executescript(SCHEMA)
+        facets.initialize(db, rebuild=upgrade)
         seed_examples(db, atlas)
         db.execute("INSERT OR IGNORE INTO profile_state VALUES('generation', lower(hex(randomblob(16))))")
 
@@ -151,7 +163,7 @@ def initialize(path, atlas):
 def sources(db):
     return [dict(row) for row in db.execute("""SELECT roots.*,coalesce(sum(n),0) count, coalesce(sum(bytes),0) size,
         id NOT IN (SELECT root_id FROM paused_roots) enabled FROM roots
-        LEFT JOIN image_counts ON id=root_id WHERE id>0 GROUP BY id ORDER BY id""")]
+        LEFT JOIN image_counts ON id=root_id WHERE id>0 AND id NOT IN (SELECT root_id FROM removed_roots) GROUP BY id ORDER BY id""")]
 
 
 def summary(db, demo):
@@ -171,7 +183,7 @@ def summary(db, demo):
                             max(lon) e, max(lat) n
                             FROM images WHERE {where} AND country IS NOT NULL
                             GROUP BY country, region, iso ORDER BY count DESC, region""")
-    return dict(**counts, districts=[], regions=list(map(dict, regions)), roots=sources(db))
+    return dict(**counts, hidden=0, districts=[], regions=list(map(dict, regions)), roots=sources(db))
 
 
 def parse_bounds(raw):
@@ -187,6 +199,11 @@ def parse_bounds(raw):
 def criteria(params):
     clauses = ["root_id=0"] if params.get("demo") == "1" else [facets.LIVE, facets.ACTIVE]
     values = []
+    if params.get("view") == "hidden":
+        clauses = [facets.HIDDEN, facets.ACTIVE] if params.get("demo")!="1" else ["0"]
+    if params.get("demo")!="1" and (params.get("bbox") or params.get("project") or params.get("_selected")
+                                     or params.get("country") or params.get("region")):
+        clauses.append(facets.LOCATED)
     if params.get("view") == "favorites":
         clauses.append("favorite=1")
     view = params.get("view")
@@ -336,14 +353,15 @@ def results(db, params):
 
 def markers(db, params):
     where, args = criteria(params)
+    if params.get("demo") != "1":
+        where += f" AND {facets.LOCATED}"
     step = max(0.00001, min(90, float(params["step"])))
     w, s, e, n = parse_bounds(params["viewport"])
     if unfiltered(params) and step >= 1:
         return facets.coarse(db, w, s, e, n, max(1, int(step)))
     if not params.get("project") and not params.get("_selected") and not params.get("bbox") and (e-w)*(n-s)<4000:
         # Footprints normally contain the scene centre. The centre index also
-        # handles synthetic catalogues, pinned locations and curved projections.
-        where += f" AND {facets.LOCATED}" if params.get("demo") != "1" else ""
+        # handles synthetic catalogues and curved projections.
         if params.get("demo") != "1" and (int(e)-int(w)+3)*(int(n)-int(s)+3) <= 3000:
             cells = [x*181+y for x in range(int(w+180),int(e+180)+1)
                      for y in range(int(s+90),int(n+90)+1)]
@@ -364,7 +382,7 @@ def set_location(db, atlas, image_id, lon, lat):
     country, region, iso = atlas.locate(lon, lat)
     changed = db.execute("""UPDATE images SET lon=?, lat=?, west=?, east=?, south=?, north=?,
                             country=?, region=?, iso=?, manual=1, error=NULL
-                            WHERE id=? AND root_id>0 AND absent=0 AND root_id NOT IN (SELECT root_id FROM paused_roots) AND width>0 AND (lon IS NULL OR manual=1)""",
+                            WHERE id=? AND root_id>0 AND absent=0 AND hidden=0 AND root_id NOT IN (SELECT root_id FROM paused_roots) AND width>0 AND (lon IS NULL OR manual=1)""",
                          (lon, lat, lon, lon, lat, lat, country, region, iso, image_id))
     facets.flush(db)
     if not changed.rowcount:

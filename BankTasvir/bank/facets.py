@@ -1,19 +1,45 @@
 """Small materialized counters and one-degree marker bins. All changes share the writer transaction."""
 from . import quality
 
-# A pin is useful for navigation but it does not georeference a raster.
+# A legacy pin remains in the private record. Only native validated geometry
+# can enter a map, a spatial query or an aggregate marker bin.
+MAP_OK = """(geo_state IS 'native' AND coalesce(manual,0)=0 AND error IS NULL
+          AND length(trim(coalesce(crs,'')))>0 AND length(coalesce(outline,''))>0
+          AND lon BETWEEN -180 AND 180 AND lat BETWEEN -90 AND 90
+          AND west BETWEEN -180 AND 180 AND east BETWEEN -180 AND 180 AND west!=east
+          AND south BETWEEN -90 AND 90 AND north BETWEEN -90 AND 90 AND south<north)"""
+
+
+def reliable(row):
+    if not row:
+        return False
+    r = dict(row)
+    if r.get("hidden") or r.get("absent") or r.get("available") is False:
+        return False
+    if r.get("sample") is not None:
+        return False
+    try:
+        return bool(r.get("geo_state") == "native" and not r.get("manual") and r.get("error") is None
+                    and (r.get("crs") or "").strip() and (r.get("outline") or r.get("has_outline") or r.get("mappable"))
+                    and -180 <= r["lon"] <= 180 and -90 <= r["lat"] <= 90
+                    and -180 <= r["west"] <= 180 and -180 <= r["east"] <= 180 and r["west"] != r["east"]
+                    and -90 <= r["south"] < r["north"] <= 90)
+    except (TypeError, KeyError, AttributeError):
+        return False
+
+
 FAILED = "(coalesce(geo_state,'')='failed' OR (geo_state IS NULL AND width IS NULL AND error IS NOT NULL))"
-MISSING = f"""(NOT {FAILED} AND (manual IS 1 OR geo_state IN ('missing','invalid')
-          OR lon IS NULL OR lat IS NULL OR coalesce(crs,'')='' OR outline IS NULL))"""
+MISSING = f"(NOT {FAILED} AND NOT coalesce({MAP_OK},0))"
 # The enum and the percentage are deliberately independent. Unknown is never zero.
 KIND = "CASE WHEN cloud_pct IS NULL THEN 0 WHEN cloud_source='RGB' THEN 2 ELSE 1 END"
 CELL = "CAST(lon+180 AS INTEGER)*181+CAST(lat+90 AS INTEGER)"
-LIVE = "root_id>0 AND absent=0"
+LIVE = "root_id>0 AND absent=0 AND hidden=0"
+HIDDEN = "root_id>0 AND absent=0 AND hidden=1"
 # Disconnection is a metadata operation, even for a root with millions of rows.
 ACTIVE = "root_id NOT IN (SELECT root_id FROM paused_roots)"
-LOCATED = f"{LIVE} AND lon IS NOT NULL AND lat IS NOT NULL"
-FIELDS = "root_id,absent,favorite,size,geo_state,cloud_pct,cloud_source,lon,lat,crs,manual,outline,error,width"
-GEO_FIELDS = "root_id,absent,lon,lat,country,iso,region"
+LOCATED = f"{LIVE} AND {MAP_OK}"
+GEO_FIELDS = "root_id,absent,hidden,lon,lat,country,iso,region,west,south,east,north,crs,manual,outline,error,geo_state"
+FIELDS = GEO_FIELDS + ",favorite,size,cloud_pct,cloud_source,width"
 
 
 def qualify(expr, prefix):
@@ -48,6 +74,10 @@ SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS paused_roots(
     root_id INTEGER PRIMARY KEY REFERENCES roots(id) ON DELETE CASCADE CHECK(root_id>0)
 );
+CREATE TABLE IF NOT EXISTS removed_roots(
+    root_id INTEGER PRIMARY KEY REFERENCES paused_roots(root_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS hidden_index ON images(root_id,date,id) WHERE {HIDDEN};
 CREATE TABLE IF NOT EXISTS screening(id INTEGER PRIMARY KEY CHECK(id=1), threshold INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS image_counts(
     root_id INTEGER, missing INTEGER, failed INTEGER, kind INTEGER, pct INTEGER,
@@ -95,13 +125,17 @@ END;
 """
 
 
-def initialize(db):
-    if db.execute("SELECT 1 FROM screening").fetchone():
+def initialize(db, rebuild=False):
+    if not rebuild and db.execute("SELECT 1 FROM screening").fetchone():
         return
     # First upgrade of a populated pre-0.14 catalog. No TIFF reads.
-    db.execute("BEGIN IMMEDIATE")
-    if not db.execute("INSERT OR IGNORE INTO screening VALUES(1,?)", (quality.DEFAULT,)).rowcount:
-        return
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    db.execute("INSERT OR IGNORE INTO screening VALUES(1,?)", (quality.DEFAULT,))
+    if rebuild:
+        db.execute(f"""DELETE FROM district_images WHERE image_id IN
+                    (SELECT id FROM images WHERE NOT coalesce({LOCATED},0))""")
+        db.execute("DELETE FROM district_sizes")
     db.execute("DELETE FROM image_counts")
     db.execute(f"""INSERT INTO image_counts SELECT root_id,coalesce({MISSING},0),{FAILED},{KIND},
                 CAST(coalesce(cloud_pct,0) AS INTEGER),count(*),sum(coalesce(favorite,0)),sum(coalesce(size,0))
@@ -134,7 +168,9 @@ def counts(db, district=None):
     row = db.execute(f"""SELECT sum(n) total,sum(stars) favorites,sum(n*missing) missing,
          sum(n*failed) failed,sum(bytes) size,sum(n*(kind=0)) unknown,
          sum(n*(kind=1 AND pct>=?)) cloudy,sum(n*(kind=2 AND pct>=?)) estimated FROM {table}""", args).fetchone()
-    return {**{key: row[key] or 0 for key in row.keys()}, "threshold": threshold}
+    hidden = 0 if district else db.execute(
+        f"SELECT count(*) FROM images INDEXED BY hidden_index WHERE {HIDDEN} AND {ACTIVE}").fetchone()[0]
+    return {**{key: row[key] or 0 for key in row.keys()}, "threshold": threshold, "hidden": hidden}
 
 
 def coarse(db, w, s, e, n, step):

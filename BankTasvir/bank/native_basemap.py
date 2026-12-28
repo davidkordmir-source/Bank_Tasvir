@@ -2,9 +2,9 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import QLocale, Qt
+from PySide6.QtCore import QLocale, QSignalBlocker, Qt
 from PySide6.QtWidgets import (
-    QDialog, QDoubleSpinBox, QFileDialog, QGridLayout, QLabel, QMenu, QVBoxLayout,
+    QCheckBox, QDialog, QDoubleSpinBox, QFileDialog, QGridLayout, QLabel, QMenu, QVBoxLayout,
 )
 
 from .native_gallery import icon
@@ -80,6 +80,22 @@ class BoundsDialog(QDialog):
 
 
 class BasemapControls:
+    boundary_options = (("countries", "مرز کشورها  ·  خط طلایی"),
+                        ("provinces", "مرز استان‌ها  ·  خط‌چین آبی در نمای نزدیک"))
+
+    def add_boundary_controls(self, layout):
+        self.boundary_controls = {}
+        for key, name in self.boundary_options:
+            item = QCheckBox(name)
+            item.setChecked(getattr(self.map, key))
+            item.toggled.connect(lambda enabled, k=key: self.toggle_boundary(k, enabled))
+            layout.addWidget(item)
+            self.boundary_controls[key] = item
+        note = QLabel("مرزهای تقریبی Natural Earth برای نمایش عمومی")
+        note.setObjectName("hint")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+
     def basemap_menu(self):
         menu = QMenu(self)
 
@@ -92,12 +108,25 @@ class BasemapControls:
         choice("ماهواره‌ای جهان  ·  NASA", "Earth", lambda: self.select_basemap(""))
         choice("نمای کامل نقشهٔ پایه  ·  Ctrl+9", "Maximize2", self.map.fit_basemap)
         menu.addSeparator()
+        for key, name in self.boundary_options:
+            item = menu.addAction(name)
+            item.setCheckable(True)
+            item.setChecked(getattr(self.map, key))
+            item.toggled.connect(lambda enabled, k=key: self.toggle_boundary(k, enabled))
+        menu.addSeparator()
         choice("نقشهٔ برداری  ·  PMTiles", "Map", self.planet)
         toggle = menu.addAction("نمایش خیابان‌های محلی در نمای نزدیک")
         toggle.setCheckable(True)
         toggle.setChecked(self.map.show_vectors)
         toggle.toggled.connect(self.toggle_vectors)
         self.run_menu(menu, self.source_btn.mapToGlobal(self.source_btn.rect().topLeft()))
+
+    def toggle_boundary(self, key, enabled):
+        self.settings.setValue("map/" + key, enabled)
+        self.map.load_boundaries(self.settings)
+        with QSignalBlocker(self.boundary_controls[key]):
+            self.boundary_controls[key].setChecked(enabled)
+        self.map.refresh(raster=False)
 
     def toggle_vectors(self, enabled):
         self.map.show_vectors = enabled
@@ -109,7 +138,7 @@ class BasemapControls:
         if info["error"]:
             name += "\n" + info["error"]
         self.source_note.setText(name)
-        self.source_btn.setToolTip("نقشهٔ پایه  •  Ctrl+M\n" + name)
+        self.source_btn.setToolTip("نقشهٔ پایه و مرزهای تقریبی کشور و استان  •  Ctrl+M\n" + name)
 
     def choose_basemap(self):
         path, _ = QFileDialog.getOpenFileName(

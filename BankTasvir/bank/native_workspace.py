@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import quality
+from .facets import reliable
 from .geo import DATA
 from .native_basemap import BasemapControls
 from .native_gallery import TEAL, Cards, Gallery, fa, icon
@@ -186,9 +187,12 @@ class Workspace(BasemapControls):
         self.map.picked.connect(self.pick)
         self.map.raster_status.connect(self.render_message)
         self.gallery = Gallery(self)
+        self.gallery.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.gallery.customContextMenuRequested.connect(lambda pos: self.context_menu(pos, self.gallery))
 
         self.base_job = Worker(self)
         self.map.show_vectors = self.settings.value("vectors", True, type=bool)
+        self.map.load_boundaries(self.settings)
         self.map.reduced_motion = self.settings.value("reducedMotion", False, type=bool)
         self.header = QWidget(self.map)
         self.header.setObjectName("deck")
@@ -456,7 +460,7 @@ class Workspace(BasemapControls):
             enabled = False
         if enabled:
             item = self.row()
-            if not item["crs"] or item["manual"] or item["error"] or self.focus is None:
+            if not reliable(item) or self.focus is None:
                 self.feedback("برای نمایش روی نقشه، تصویر با مرجع مکانی معتبر انتخاب کنید.")
                 enabled = False
         self.image_btn.setChecked(enabled)
@@ -510,7 +514,7 @@ class Workspace(BasemapControls):
         self.filter.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.filter.setMinimumContentsLength(9)
         self.filter.view().setMinimumWidth(265)
-        self.filter.activated.connect(lambda: self.query())
+        self.filter.activated.connect(self.select_filter)
         self.groups = flexible(Picker())
         self.groups.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.groups.activated.connect(self.group)
@@ -572,7 +576,9 @@ class Workspace(BasemapControls):
         self.meta = flexible(label("", "hint"))
         self.favorite = action("", "Star", self.star, "تغییر علاقه  •  Ctrl+D", "quiet")
         self.locator = action("", "LocateFixed", self.locate, "موقعیت تصویر روی نقشه", "quiet")
-        row(info, self.title, self.locator, self.favorite)
+        self.file_actions = action("", "FolderOpen", self.file_menu,
+                                   "نمایش در پوشه، گزارش و مدیریت تصویر", "quiet")
+        row(info, self.title, self.file_actions, self.locator, self.favorite)
         self.place = flexible(label("", "accent"))
         self.place.setTextFormat(Qt.PlainText)
         info.addWidget(self.place)
@@ -619,6 +625,7 @@ class Workspace(BasemapControls):
             action("نمای کامل", "Maximize2", self.map.fit_basemap),
         )
         layout.addWidget(action("نقشهٔ برداری  ·  PMTiles", "Map", self.planet, kind="tool", color=TEAL))
+        self.add_boundary_controls(layout)
         layout.addSpacing(8)
         layout.addWidget(label("لایهٔ برداری", "heading"))
         self.layer_info = label("برای نمایش مرزها یک شیپ‌فایل اضافه کنید.", "hint")
@@ -714,11 +721,25 @@ class Workspace(BasemapControls):
                                  "مدیریت محدوده  •  Ctrl+S", "primary")
         layout.addWidget(self.region_btn)
 
-    def context_menu(self, pos):
-        i = self.table.rowAt(pos.y())
-        if i < 0:
+    def select_filter(self):
+        if self.region is not None and self.filter.currentData() in ("missing", "failed", "hidden"):
+            # A spatial constraint would make the non-spatial review queues unreachable.
+            self.set_region(None)
+        else:
+            self.query()
+
+    def context_menu(self, pos, view=None):
+        view = view or self.table
+        i = view.indexAt(pos).row()
+        if 0 <= i < len(self.items):
+            self.table.setCurrentCell(i, 0)
+            self.file_menu(view.viewport().mapToGlobal(pos))
+
+    def file_menu(self, position=None):
+        i = self.table.currentRow()
+        if not 0 <= i < len(self.items):
             return
-        self.table.setCurrentCell(i, 0)
+        item = self.items[i]
         menu = QMenu(self)
         for name, callback in [
             ("باز کردن تصویر", self.open_image),
@@ -727,8 +748,16 @@ class Workspace(BasemapControls):
             ("انتخاب برای مقایسه", self.add_pair),
             ("مشخصات و مسیر فایل", self.properties),
         ]:
-            menu.addAction(name, callback)
-        self.run_menu(menu, self.table.viewport().mapToGlobal(pos))
+            entry = menu.addAction(name, callback)
+            if callback in (self.locate, self.add_pair):
+                entry.setEnabled(reliable(item))
+        self.archive.add_actions(menu, self, item)
+        self.run_menu(menu, position or self.file_actions.mapToGlobal(self.file_actions.rect().bottomLeft()))
+
+    def remove_selected(self):
+        index = self.table.currentRow()
+        if 0 <= index < len(self.items):
+            self.archive.remove(self, self.items[index])
 
     def shortcuts(self):
         for keys, fn in [
@@ -767,6 +796,7 @@ class Workspace(BasemapControls):
         ]:
             QShortcut(keys, self, activated=lambda fn=fn: fn() if self.items else None)
         for view in [self.gallery, self.table]:
+            QShortcut("Delete", view, activated=self.remove_selected, context=Qt.WidgetShortcut)
             for key in ("Return", "Enter"):
                 QShortcut(
                     key,
@@ -885,7 +915,8 @@ class Workspace(BasemapControls):
         self.compare_btn.setToolTip(names or "انتخاب دو تصویر برای مقایسه")
         self.table.viewport().update()
         self.gallery.viewport().update()
-        self.map_locate.setEnabled(bool(self.items))
+        for control in (self.map_locate, self.locator, self.comparison):
+            control.setEnabled(self.focus is not None)
         i = self.table.currentRow()
         if 0 <= i < len(self.items):
             item = self.items[i]

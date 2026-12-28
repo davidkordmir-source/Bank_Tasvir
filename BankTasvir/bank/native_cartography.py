@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import cartography as cart, catalog, studio
+from .facets import reliable
 from .native_ui import Worker, button, bar, warn
 from .safety import local_output
 
@@ -256,8 +257,7 @@ class CartographyDialog(QDialog):
         with catalog.connection(self.db) as db:
             board = [r for r in studio.board(db) if r["available"]]
             marks = cart.bookmarks(db)
-        self.sources = {r["id"]:r for r in [row,*board,*window.items[:72]] if r and r.get("geo_state")=="native"
-                        and not r.get("manual") and not r.get("error") and r.get("sample") is None}
+        self.sources = {r["id"]:r for r in [row,*board,*window.items[:72]] if reliable(r)}
         root = QVBoxLayout(self)
         root.setContentsMargins(15,12,15,12)
         top = bar(root,text("کارتوگرافی","heading"))

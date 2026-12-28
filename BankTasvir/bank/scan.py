@@ -76,8 +76,9 @@ class Inventory:
 
 def inventory(root, stop, detail=False):
     """A broken share is not an empty folder. Never infer removals from partial reads."""
-    from .wavelet import formats
-    allowed = EXTENSIONS if formats()["ecw"] else EXTENSIONS - {".ecw"}
+    # Record missing-driver diagnostics too. Decoder opt-in is still enforced
+    # before any proprietary stream is opened (wavelet.open_image).
+    allowed = EXTENSIONS
     pending = [root]
     files = Inventory()
     warning = ""
@@ -129,7 +130,7 @@ def differences(db, root_id, files, stop, retry, warning, updates, temp):
     candidates = False
     skipped = errors = 0
     rows = db.execute("""SELECT id,path,mtime,size,file_key,absent,manual,date_source,
-                         acquired IS NOT NULL current, error IS NOT NULL error, width, cloud_source, sensor
+                         acquired IS NOT NULL current, error IS NOT NULL error, width, cloud_source, sensor, geo_state
                          FROM images WHERE root_id=?""", (root_id,))
     for old in rows:
         if stop.is_set():
@@ -164,7 +165,7 @@ def differences(db, root_id, files, stop, retry, warning, updates, temp):
                 temp.execute("""INSERT INTO occupied VALUES(?,?,?,?,?)
                               ON CONFLICT(t,n,k) DO UPDATE SET owner=NULL""",(old["id"],path,*info))
         complete = old["manual"] or old["date_source"] and old["current"]
-        if not same or not complete or (retry and not old["width"]):
+        if not same or not complete or (retry and not old["width"]) or (old["width"] and old["geo_state"]=="failed"):
             updates[path] = info
         elif old["absent"]:
             temp.execute("INSERT INTO returning_files VALUES(?,?,?,?,?,?)",
@@ -303,6 +304,14 @@ def apply_batch(db, moved, changed, stamp, checkpoint=None):
                 # good metadata. Leave its old signature so the next pass retries.
                 same = (old["mtime"], old["size"]) == (row["mtime"], row["size"])
                 if old["width"]:
+                    # While copying/replacing a previously readable raster, keep
+                    # its original metadata but never display stale geometry.
+                    if db.execute("""UPDATE images SET geo_state='failed',error=?
+                            WHERE path=? AND geo_state IS NOT 'failed'""",
+                            ("نسخهٔ فعلی خوانده نشد. همگام‌سازی دوباره تلاش می‌کند.",row["path"])).rowcount:
+                        db.execute("DELETE FROM district_images WHERE image_id=(SELECT id FROM images WHERE path=?)",
+                                   (row["path"],))
+                        ready_quality = True
                     continue
                 if not old["absent"] and same:
                     if old["cloud_source"] is None or old["sensor"] is None:
@@ -352,6 +361,7 @@ class Scanner:
         self.active = set()
         self.offline = set()
         self.revision = 0
+        self.recycle_pending = None
         self.storage = {}
         from .duplicates import DuplicateJob
         self.duplicates = DuplicateJob(self)
@@ -479,12 +489,22 @@ class Scanner:
             self.revision += 1
         return {"connected":len(selected)}
 
+    def remove_source(self, identifier, *, confirmed=False):
+        if confirmed is not True:
+            raise ValueError("برداشتن پوشه از فهرست را تأیید کنید. فایل‌ها دست‌نخورده می‌مانند.")
+        return self._configure_source(identifier, False, remove=True)
+
     def enable(self, identifier, enabled):
+        return self._configure_source(identifier, enabled)
+
+    def _configure_source(self, identifier, enabled, remove=False):
         if type(identifier) is not int or identifier <= 0 or type(enabled) is not bool:
             raise ValueError("پوشهٔ معتبر انتخاب کنید.")
         with self.lock:
             with connection(self.database) as db:
-                item = db.execute("SELECT path FROM roots WHERE id=?", (identifier,)).fetchone()
+                db.execute("BEGIN IMMEDIATE")
+                item = db.execute("""SELECT path FROM roots WHERE id=? AND
+                                  id NOT IN (SELECT root_id FROM removed_roots)""", (identifier,)).fetchone()
                 if not item:
                     raise ValueError("پوشهٔ انتخابی پیدا نشد.")
                 path = item["path"]
@@ -492,9 +512,17 @@ class Scanner:
                     db.execute("DELETE FROM paused_roots WHERE root_id=?", (identifier,))
                 else:
                     db.execute("INSERT OR IGNORE INTO paused_roots VALUES(?)", (identifier,))
+                    if remove:
+                        # Keep a dormant identity for notes and other user state.
+                        # Removing the pause on explicit re-add cascades to this tombstone.
+                        db.execute("INSERT INTO removed_roots VALUES(?)", (identifier,))
+                        db.execute("DELETE FROM scan_progress WHERE root_id=?", (identifier,))
+                        self.tracking.pop(identifier, None)
+                        self.storage.pop(identifier, None)
             if enabled:
                 self._watch(Path(path),identifier)
             else:
+                self.recycle_pending = None
                 if event := self.interrupts.pop(identifier,None):
                     event.set()
                 self.watchers.pop(identifier,None)
@@ -503,13 +531,14 @@ class Scanner:
                 self.offline.discard(path)
                 self.active.discard(identifier)
             self.revision += 1
-        return {"enabled":enabled}
+        return {"removed": True} if remove else {"enabled":enabled}
 
     def start(self, path):
         root = local_path(path, allow_share=True)
         # Rechecking a saved share must not block Qt while the host is offline.
         with connection(self.database) as db:
-            registered = db.execute("SELECT 1 FROM roots WHERE path=?", (str(root),)).fetchone()
+            registered = db.execute("""SELECT 1 FROM roots WHERE path=?
+                                    AND id NOT IN (SELECT root_id FROM removed_roots)""",(str(root),)).fetchone()
         if not registered:
             try:
                 root = check_directory(root, allow_share=True).resolve()
@@ -519,6 +548,7 @@ class Scanner:
             if self.state["phase"] == "running" or self.closed.is_set():
                 raise ValueError("بررسی پوشه دیگری در حال انجام است.")
             with connection(self.database) as db:
+                db.execute("BEGIN IMMEDIATE")
                 for folder in db.execute("SELECT id,path FROM roots WHERE id>0"):
                     other = Path(folder["path"])
                     if other == root:
@@ -528,9 +558,11 @@ class Scanner:
                         raise ValueError("این پوشه با یکی از پوشه‌های ثبت‌شده هم‌پوشانی دارد.")
                 added = db.execute("INSERT OR IGNORE INTO roots(path) VALUES(?)", (str(root),))
                 root_id = db.execute("SELECT id FROM roots WHERE path=?", (str(root),)).fetchone()[0]
+                restored = db.execute("""DELETE FROM paused_roots WHERE root_id=?
+                                      AND root_id IN (SELECT root_id FROM removed_roots)""", (root_id,))
                 if db.execute("SELECT 1 FROM paused_roots WHERE root_id=?",(root_id,)).fetchone():
                     raise ValueError("ابتدا در مدیریت پوشه‌ها این پوشه را دوباره وصل کنید.")
-                self.revision += added.rowcount
+                self.revision += added.rowcount + restored.rowcount
             self.stop.clear()
             self.state = dict(phase="running", folder=str(root), scanned=0, skipped=0, errors=0,
                               warning="", removed=0, started=time.time_ns())
