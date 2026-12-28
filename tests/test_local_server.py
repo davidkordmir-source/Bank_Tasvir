@@ -57,6 +57,20 @@ class LocalBoundary(unittest.TestCase):
         self.assertEqual(self.request(body='{"path":"https://external.invalid/map.png"}', **ok)[0], 400)
         self.assertEqual(self.request(body='{"path":""}', **ok)[0], 200)
 
+    def test_ortho_loopback_accepts_only_catalog_references(self):
+        url = "/api/ortho"
+        headers = {"X-Bank-Tasvir":"1","Content-Type":"application/json"}
+        status = json.dumps({"action":"status"})
+        self.assertEqual(self.request(url,status)[0],403)
+        self.assertEqual(self.request(url,status,Origin="https://example.invalid",**headers)[0],403)
+        for field in ("paths","dem_path"):
+            data = json.dumps({"action":"start",field:"/tmp/unknown.tif"})
+            self.assertEqual(self.request(url,data,**headers)[0],400)
+        code,h,reply = self.request(url,status,**headers)
+        self.assertEqual(code,200)
+        self.assertEqual(h["Cache-Control"],"no-store")
+        self.assertEqual(json.loads(reply)["phase"],"idle")
+
     def test_local_coordinate_entry(self):
         headers = {"X-Bank-Tasvir":"1","Content-Type":"application/json",
                    "Origin":f"http://127.0.0.1:{self.server.server_port}"}

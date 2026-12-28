@@ -1,0 +1,76 @@
+.ortho {padding:clamp(12px,2vw,34px)}
+.ortho-layout {
+  display:grid;grid-template-columns:minmax(345px,36%) minmax(0,1fr);gap:clamp(14px,2vw,30px);
+  align-items:start;max-width:1490px;margin:auto
+}
+.ortho-layout>div {
+  min-width:0;overflow:hidden;border:var(--wb-border);border-radius:18px;background:var(--panel);
+  box-shadow:0 16px 40px #01071336;font-size:13px
+}
+.ortho fieldset {min-width:0;padding:0;margin:0;border:0}
+.ortho fieldset:disabled {opacity:.65}
+.ortho :is(header,.ortho-report,.ortho-validation) {padding:15px clamp(15px,1.5vw,25px)}
+.ortho header {min-height:66px;background:linear-gradient(110deg,#152a42,#112635);border-bottom:var(--wb-border)}
+.ortho header>svg,.ortho summary svg {color:var(--mint);vertical-align:middle}
+.ortho summary {font-size:13px;line-height:2}
+.ortho-settings>fieldset {padding:16px clamp(15px,1.5vw,25px) 0}
+.ortho-settings>p,.ortho-stage>p {margin:5px clamp(15px,1.5vw,25px) 13px}
+.ortho-stage>.ortho-status {margin:9px clamp(15px,1.5vw,25px)}
+.ortho-stage>progress {margin:9px auto;width:95%}
+.ortho-settings section {margin-top:14px;border-top:var(--wb-border)}
+.ortho-settings h3 {display:flex;gap:9px;align-items:center;margin:14px 0 9px}
+.ortho-settings h3 span {text-align:center;background:#153a40;font-size:14px;color:var(--mint);border-radius:7px;width:25px}
+.ortho-settings .ortho-search {margin:0 0 10px}
+.ortho-search .wb-row {margin-block:7px;gap:4px}
+.ortho-search p {font-size:12px}
+.ortho-modes,.ortho-actions,.ortho-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ortho-modes {gap:4px;background:#081827;border:var(--wb-border);border-radius:11px;padding:4px;margin-bottom:10px}
+.ortho-modes button {font-weight:600;font-size:13px;gap:6px;border-radius:8px;padding:8px 0;color:var(--soft)}
+.ortho-modes button:hover {background:var(--control)}
+.ortho-modes button[aria-pressed=true] {background:#164547;color:#85f6db}
+.ortho-actions {margin:8px clamp(15px,1.5vw,25px) 12px}
+.ortho .ortho-actions button {height:41px}
+.ortho-source {gap:6px;padding-block:3px;border-bottom:var(--wb-border)}
+.ortho label.ortho-check {
+  display:flex;gap:10px;padding:10px;margin:10px 0;border-radius:8px;background:#183047;
+  color:#e5f4fd;align-items:flex-start;cursor:pointer;line-height:1.9
+}
+.ortho .ortho-check input {width:17px;height:17px;flex-shrink:0;margin:3px 0 0;accent-color:var(--mint)}
+.ortho-text {margin:10px 0}
+.ortho-text textarea {margin-top:8px;font-size:13px}
+.ortho input[hidden] {display:none}
+.ortho select {text-overflow:ellipsis}
+.ortho-empty,.ortho-preview {margin:0;background:#07131f radial-gradient(#1b3547 1px,transparent 1px) 0 0/17px 17px}
+.ortho-empty {min-height:min(460px,54vh)}
+.ortho-empty .wb-row {color:var(--mint);gap:15px;margin-bottom:13px}
+.ortho-empty .wb-row svg:nth-child(odd) {width:52px;height:52px;border-radius:16px;padding:12px;background:#12333c;border:1px solid #245151}
+.ortho-empty .wb-row svg:nth-child(even) {width:18px;color:var(--muted)}
+.ortho-empty p {max-width:350px;font-size:14px}
+.ortho-preview {padding:16px;display:grid;place-items:center}
+.ortho-preview img {max-width:100%;max-height:min(46vh,620px);object-fit:contain;background:repeating-conic-gradient(#1d3346 0 25%,#112539 0 50%) 0 0/18px 18px}
+.ortho-numbers {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:#243b4e;border-block:var(--wb-border)}
+.ortho-numbers div {text-align:center;background:#112438;padding:15px 4px;color:var(--soft);font-size:12px}
+.ortho-numbers strong {display:block;font-size:clamp(13px,1.2vw,18px);margin-top:3px}
+.ortho-report .wb-row {margin-bottom:8px;color:var(--soft)}
+.ortho-report bdi {color:#eff8ff}
+.ortho-report .wb-path {margin:5px 0 10px;user-select:all}
+.ortho .ortho-validation {border-top:var(--wb-border);margin-top:0;background:#112338}
+.ortho-validation summary {font-size:14px}
+.ortho-validation p {margin-top:8px}
+@media (min-width:900px) and (min-height:770px) {
+  .ortho-stage {position:sticky;top:0;max-height:calc(100dvh - 150px)}
+  .ortho .ortho-stage {overflow:auto}
+}
+@media (max-width:1100px) {
+  .ortho-numbers {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ortho-numbers div {padding-block:8px}
+}
+@media (max-width:899px) {
+  .ortho-layout {grid-template-columns:minmax(0,1fr);max-width:670px}
+  .ortho-empty {min-height:240px}
+}
+@media (max-width:410px) {
+  .ortho {padding:6px}
+  .ortho-modes button,.ortho .ortho-actions button {font-size:12px;gap:3px;padding-inline:2px}
+  .ortho-stage header {gap:6px}
+}

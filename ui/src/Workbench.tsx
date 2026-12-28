@@ -1,14 +1,15 @@
 import {useEffect, useRef, useState} from 'react';
-import {Calculator as FormulaIcon, DatabaseBackup, LayoutDashboard, ListChecks, PanelsTopLeft, Scan, X} from 'lucide-react';
+import {Calculator as FormulaIcon, DatabaseBackup, LayoutDashboard, ListChecks, MountainSnow, PanelsTopLeft, Scan, X} from 'lucide-react';
 import {api, Photo, Summary} from './model';
 import {DockContext, Layouts, useLayout} from './Docks';
 import {VirtualMosaic} from './VirtualMosaic';
 import {Calculator} from './Calculator';
+import {Orthophoto} from './Orthophoto';
 import {Maintenance, Queue, useQueue} from './Operations';
 import './workbench.css';
 
 const tabs = [
-  ['mosaic','موزاییک مجازی',Scan],['calculator','ماشین‌حساب',FormulaIcon],
+  ['mosaic','موزاییک مجازی',Scan],['ortho','تولید ارتوفوتو',MountainSnow],['calculator','ماشین‌حساب',FormulaIcon],
   ['batch','صف پردازش',ListChecks],['maintenance','پشتیبان و نمایه',DatabaseBackup],
 ] as const;
 type Page = typeof tabs[number][0];
@@ -27,8 +28,10 @@ export function Workbench({summary,revision,photos,focus,project,area,close,open
   const [picked,setPicked] = useState<Photo>();
   const [error,setError] = useState('');
   const queue = useQueue(page==='batch');
+  const [hasOrtho,setHasOrtho] = useState(false);
   const [hasCalc,setHasCalc] = useState(false);
   const show = (tab:Page)=>{
+    if (tab==='ortho') setHasOrtho(true);
     if (tab==='calculator') setHasCalc(true);
     setPage(tab);setError('');
   };
@@ -74,6 +77,10 @@ export function Workbench({summary,revision,photos,focus,project,area,close,open
         <VirtualMosaic active={page==='mosaic'} summary={summary} revision={revision} photos={real} area={area}
           project={project} choose={choose} sources={sources}/>
       </div>
+      {hasOrtho && <div className="wb-page" hidden={page!=='ortho'}>
+        <Orthophoto active={page==='ortho'} photos={[...photos,...real,...(catalog?.board.filter(p=>p.available) ?? [])]}
+          sources={sources}/>
+      </div>}
       {hasCalc && <div className="wb-page" hidden={page!=='calculator'}>
         <Calculator active={page==='calculator'} photos={real} picked={picked} pageItems={pageItems} revision={revision}
           board={board} collections={catalog?.collections ?? []} open={open} sources={sources}

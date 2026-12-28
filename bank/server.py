@@ -212,7 +212,7 @@ class Handler(BaseHTTPRequestHandler):
                     or ("Origin" in self.headers and self.headers.get_content_type() != "application/json")):
                 return self.send_error(400)
             length = int(self.headers["Content-Length"])
-            limit = 2**20 if path in ("/api/project","/api/layouts") else 65536
+            limit = 2**20 if path in ("/api/project","/api/layouts","/api/ortho") else 65536
             if self.headers.get("X-Bank-Tasvir") != "1":
                 return self.send_error(403)
             if path == "/api/shape":
@@ -243,6 +243,12 @@ class Handler(BaseHTTPRequestHandler):
                 with self.server.previews.workers:
                     result = coordinates.convert(body)
                 return self.json(result)
+            if path == "/api/ortho":
+                if "paths" in body or "dem_path" in body:
+                    raise ValueError("در مرورگر فقط تصاویر فعال آرشیو مجازند.")
+                if body.get("action") == "start" and not body.get("preview_job"):
+                    raise ValueError("ابتدا پیش‌نمایش محصول را بررسی کنید.")
+                return self.json(self.server.scanner.ortho.request(body))
             if path == "/api/batch":
                 return self.json(self.server.scanner.batch.request(body))
             if path == "/api/maintenance":

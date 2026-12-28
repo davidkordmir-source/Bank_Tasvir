@@ -71,6 +71,7 @@ class Window(RegionControls, Workspace, QMainWindow):
         self.items = []
         self.studio = None
         self.workbench = None
+        self.ortho_dialog = None
         self.goto_dialog = None
         self.build_workspace()
         self.reload()
@@ -114,6 +115,16 @@ class Window(RegionControls, Workspace, QMainWindow):
             self.workbench = Workbench(self)
         self.workbench.present()
 
+    def open_ortho(self):
+        from .native_ortho import Orthophoto
+        if self.ortho_dialog is None:
+            self.ortho_dialog = Orthophoto(self)
+        if self.ortho_dialog.isMinimized():
+            self.ortho_dialog.showNormal()
+        self.ortho_dialog.show()
+        self.ortho_dialog.raise_()
+        self.ortho_dialog.activateWindow()
+
     def open_studio(self):
         from .native_studio import Studio
         if self.studio is None:
@@ -143,6 +154,7 @@ class Window(RegionControls, Workspace, QMainWindow):
             "Ctrl+S ذخیره یا مدیریت محدوده • پس از رسم کادر، انتخاب شیپ یا GeoJSON\n"
             "Ctrl+T ظاهر  •  Ctrl+I تصویر روی نقشه  •  F11 تمام‌صفحه  •  Esc بستن پنل یا توقف\n"
             "Ctrl+Shift+G استودیوی آرشیو، خط زمان، بازبینی، میز کار و سلامت پوشه‌ها\n"
+            "Ctrl+Shift+U تولید ارتوفوتو، موزاییک و کنترل کیفیت\n"
             "Ctrl+Shift+W کارگاه پردازش  •  Ctrl+Shift+J رفتن به مختصات و تبدیل محلی\n"
             "Ctrl+B پنل  •  Ctrl+G گالری  •  Ctrl+F جست‌وجو  •  Alt+1/2/3 آرشیو، لایه‌ها، تحلیل\n"
             "Ctrl+M نقشهٔ پایه  •  Ctrl+0 جهان  •  Ctrl+9 نمای کامل نقشهٔ پایه  •  کلیدهای + و − برای زوم\n"
@@ -750,6 +762,8 @@ class Window(RegionControls, Workspace, QMainWindow):
             self.goto_dialog.close()
         if self.workbench:
             self.workbench.close()
+        if self.ortho_dialog:
+            self.ortho_dialog.close()
         self.settings.setValue("sidebar", not self.panel.isHidden())
         self.settings.setValue("gallery", self.film.isChecked())
         self.settings.sync()
