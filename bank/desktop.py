@@ -25,7 +25,7 @@ from .native_gallery import details, fa, key as image_key
 from .native_tools import Difference, History
 from .native_ui import Worker, warn
 from .native_view import Photo
-from .native_workspace import Workspace, style
+from .native_workspace import IMAGE_FILTER, Workspace, style
 from .safety import regular_file
 from .scan import Scanner
 
@@ -331,7 +331,7 @@ class Window(RegionControls, Workspace, QMainWindow):
                 self.empty.setText("تصویری پیدا نشد.\nفیلترها یا محدوده را تغییر دهید.")
             elif self.has_roots:
                 self.empty.setText(
-                    "آرشیو خالی است.\nتصاویر TIFF در پوشه‌های ثبت‌شده خودکار نمایش داده می‌شوند."
+                    "آرشیو خالی است.\nتصاویر پشتیبانی‌شده در پوشه‌های متصل خودکار نمایش داده می‌شوند."
                 )
             else:
                 self.empty.setText(
@@ -429,7 +429,7 @@ class Window(RegionControls, Workspace, QMainWindow):
 
     def direct(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "تصویر اصلی", "", "TIFF (*.tif *.tiff *.btf *.tf8 *.geotiff)"
+            self, "تصویر اصلی", "", IMAGE_FILTER, options=QFileDialog.DontResolveSymlinks
         )
         if path:
             self.photo(dict(path=path, name=Path(path).name))

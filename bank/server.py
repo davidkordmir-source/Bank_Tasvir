@@ -19,7 +19,7 @@ from rasterio.errors import RasterioError
 
 from . import analysis, archive_index, catalog, coverage, studio, districts, facets, observations, planet, quality, shapes
 from .basemap import Basemap, FORMATS
-from .safety import regular_file, TIFF_EXTENSIONS
+from .safety import regular_file, IMAGE_EXTENSIONS
 from .change_jobs import ChangeJobs
 from .compare import compare
 from .geo import DATA, Atlas, Previews
@@ -581,7 +581,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/location":
                 catalog.set_location(db, self.server.atlas, image_id, float(body["lon"]), float(body["lat"]))
             elif path == "/api/reveal" and os.name == "nt" and row["root_id"]:
-                regular_file(row["path"], allow_share=True, suffixes=TIFF_EXTENSIONS)
+                regular_file(row["path"], allow_share=True, suffixes=IMAGE_EXTENSIONS)
                 subprocess.Popen([str(Path(os.environ["SystemRoot"]) / "explorer.exe"), "/select,", row["path"]])
             else:
                 raise ValueError("عملیات نامعتبر است.")

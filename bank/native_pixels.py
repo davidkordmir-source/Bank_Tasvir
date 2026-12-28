@@ -11,7 +11,7 @@ from rasterio.warp import transform
 
 from .coverage import explicit_mask
 from .geo import FILE_CHANGED, display_bands
-from .safety import open_tiff, regular_file
+from .safety import open_raster, regular_file
 
 TILE = 256
 
@@ -21,7 +21,7 @@ def source(path, stamp=None):
     path = regular_file(path, allow_share=True)
     if stamp and path.stat().st_mtime_ns != stamp:
         raise ValueError(FILE_CHANGED)
-    with open_tiff(path, sidecars=True) as ds:
+    with open_raster(path, sidecars=True) as ds:
         yield ds
 
 
@@ -32,7 +32,7 @@ def metadata(ds):
         count=ds.count,
         bands=display_bands(ds),
         crs=ds.crs.to_string() if ds.crs else "بدون مرجع",
-        res=ds.res,
+        res=ds.res if ds.crs else (0.,0.),
         dtype=ds.dtypes[0],
         overviews=ds.overviews(1),
     )

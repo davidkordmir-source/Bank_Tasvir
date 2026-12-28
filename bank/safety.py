@@ -10,6 +10,8 @@ import numpy as np
 import rasterio
 
 TIFF_EXTENSIONS = {".tif", ".tiff", ".btf", ".tf8", ".geotiff"}
+JP2_EXTENSIONS = {".jp2", ".j2k", ".j2c", ".jpc"}
+IMAGE_EXTENSIONS = TIFF_EXTENSIONS | JP2_EXTENSIONS | {".ecw"}
 OPTIONS = dict(PROJ_NETWORK="OFF", GDAL_PAM_ENABLED="NO", GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
                GDAL_VRT_ENABLE_PYTHON="NO", GDAL_CACHEMAX=128 * 1024**2, GDAL_NUM_THREADS="1")
 INVALID_PATH = "مسیر کامل و مستقیم فایل یا پوشه را وارد کنید. نشانی وب و پیوند مجاز نیست."
@@ -74,9 +76,9 @@ def check_wkt(text):
     return text
 
 
-def _layout(ds):
-    if (ds.driver != "GTiff" or not 1 <= ds.count <= 1024 or min(ds.shape) <= 0
-            or not np.isfinite(ds.transform).all()):
+def _layout(ds, driver="GTiff"):
+    if (ds.driver != driver or not 1 <= ds.count <= 1024 or min(ds.shape) <= 0
+            or ((driver=="GTiff" or ds.crs) and not np.isfinite(ds.transform).all())):
         raise ValueError(INVALID_TIFF)
     try:
         size = sum(h*w*np.dtype(dtype).itemsize for (h, w), dtype in zip(ds.block_shapes, ds.dtypes))
@@ -92,7 +94,7 @@ def _layout(ds):
 def _companions(path):
     # GDAL's normal sibling probing can open unrelated metadata and select
     # other drivers. Only expose explicitly checked TIFF masks/overviews.
-    files = {"image.tif": path}
+    files = {"image.tif" if path.suffix.lower() in TIFF_EXTENSIONS else "image"+path.suffix.lower(): path}
     for ext in (".msk", ".ovr"):
         for suffix in (ext, ext.upper()):
             companion = Path(str(path) + suffix)
@@ -100,9 +102,26 @@ def _companions(path):
                 _check_type(companion, stat.S_ISREG)
             except FileNotFoundError:
                 continue
+            if path.suffix.lower() not in TIFF_EXTENSIONS:
+                raise ValueError("ماسک و هرم خارجی فقط برای TIFF مجاز است. از یک GeoTIFF مستقل استفاده کنید.")
             files["image.tif" + ext] = companion
             break
     return files
+
+
+@contextmanager
+def open_raster(value, *, sidecars=False):
+    """Choose one explicit decoder. Only TIFF may have external masks/overviews."""
+    path = local_path(value,allow_share=True)
+    if path.suffix.lower() in TIFF_EXTENSIONS:
+        with open_tiff(path,sidecars=sidecars) as ds:
+            yield ds
+    else:
+        from .wavelet import open_image
+        path = regular_file(path,allow_share=True,suffixes=IMAGE_EXTENSIONS)
+        _companions(path)
+        with open_image(path) as ds:
+            yield ds
 
 
 @contextmanager

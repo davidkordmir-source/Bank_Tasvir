@@ -1,4 +1,4 @@
-.ortho {padding:clamp(12px,2vw,34px)}
+.ortho {height:100%;padding:clamp(12px,2vw,34px)}
 .ortho-layout {
   display:grid;grid-template-columns:minmax(345px,36%) minmax(0,1fr);gap:clamp(14px,2vw,30px);
   align-items:start;max-width:1490px;margin:auto
@@ -21,6 +21,19 @@
 .ortho-settings h3 {display:flex;gap:9px;align-items:center;margin:14px 0 9px}
 .ortho-settings h3 span {text-align:center;background:#153a40;font-size:14px;color:var(--mint);border-radius:7px;width:25px}
 .ortho-settings .ortho-search {margin:0 0 10px}
+.ortho-settings .ortho-formats {margin:0 0 5px}
+.ortho-formats summary {
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:4px 0;font-size:12px
+}
+.ortho-formats summary span {
+  padding:1px 8px;border-radius:6px;color:#90f0d7;background:#123838;white-space:nowrap
+}
+.ortho-formats summary [data-missing=true] {color:#ffcf96;background:#3a3028}
+.ortho-formats summary svg {margin-inline-start:auto;flex-shrink:0}
+.ortho-formats summary:hover svg,.ortho-formats[open] summary svg {color:white}
+.ortho-formats p {margin:4px 0}
+.ortho-formats p:last-child {padding-bottom:6px}
+.ortho select option:disabled {color:#9aaebd}
 .ortho-search .wb-row {margin-block:7px;gap:4px}
 .ortho-search p {font-size:12px}
 .ortho-modes,.ortho-actions,.ortho-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -54,6 +67,8 @@
 .ortho-report .wb-row {margin-bottom:8px;color:var(--soft)}
 .ortho-report bdi {color:#eff8ff}
 .ortho-report .wb-path {margin:5px 0 10px;user-select:all}
+.ortho-extra code {display:block;overflow-wrap:anywhere;user-select:all;color:#bfe2ff}
+.ortho-settings .ortho-write {margin:5px 0 12px}
 .ortho .ortho-validation {border-top:var(--wb-border);margin-top:0;background:#112338}
 .ortho-validation summary {font-size:14px}
 .ortho-validation p {margin-top:8px}

@@ -16,9 +16,11 @@ import rasterio
 from rasterio.windows import Window
 
 from . import __version__, batch, catalog, facets, ortho_grid as grids
+from . import ortho_export
 from .duplicates import checked_path
 from .ortho_model import Model
-from .safety import TIFF_EXTENSIONS, _companions, directory, open_tiff, regular_file
+from .wavelet import formats
+from .safety import IMAGE_EXTENSIONS, TIFF_EXTENSIONS, open_raster, _companions, directory, open_tiff, regular_file
 
 CHANGED = "ورودی یا تنظیمات تغییر کرده است. پیش‌نمایش تازه بگیرید."
 BAD = "برای تصحیح یک تصویر و یک مدل ارتفاع، یا برای موزاییک یک تا هشت ارتوفوتوی آماده انتخاب کنید."
@@ -66,7 +68,15 @@ def files(scanner, body, folder):
                 raise ValueError("تصویر آرشیو در دسترس نیست. اتصال پوشه را بررسی کنید.")
             named.append(dict(row))
     paths = [checked_path(item) if isinstance(item,dict) else
-             regular_file(item,allow_share=True,suffixes=TIFF_EXTENSIONS) for item in named]
+             regular_file(item,allow_share=True,suffixes=IMAGE_EXTENSIONS) for item in named]
+    if rpc and paths[-1].suffix.lower() not in TIFF_EXTENSIONS:
+        raise ValueError("فایل ارتفاع باید GeoTIFF تک‌باند باشد.")
+    if any(p.suffix.lower()=='.ecw' for p in paths):
+        caps = formats()
+        if not caps['ecw']:
+            raise ValueError(caps['ecw_help'])
+        if body.get('ecw_confirmed') is not True:
+            raise ValueError("تأیید مجوز محلی ECW برای خواندن تصویر لازم است.")
     stamps = []
     for path in paths:
         records = []
@@ -91,7 +101,7 @@ def checksum(path, stop):
 
 def describe(stamp, ds, production, stop):
     path, _, _, size, mtime = stamp[0]
-    info = dict(name=path.name, width=ds.width, height=ds.height, bands=ds.count, dtype=ds.dtypes[0],
+    info = dict(name=path.name, driver=ds.driver, width=ds.width, height=ds.height, bands=ds.count, dtype=ds.dtypes[0],
                 epsg=ds.crs.to_epsg() if ds.crs else None, affine=list(ds.transform)[:6] if ds.crs else None,
                 bytes=size, mtime_ns=mtime, colors=[c.name for c in ds.colorinterp],
                 scales=ds.scales, offsets=ds.offsets, units=ds.units, descriptions=ds.descriptions,
@@ -189,32 +199,34 @@ def product(folder, grid, ds, mode, method):
 
 def prepare(scanner, folder, body, previous, progress, stop):
     """Return all public fields plus a private preview signature or verified product."""
+    output = ortho_export.selection(body)
     stamps = files(scanner,body,folder)
     method = body.get('method','nearest')
     rpc_json = body.get('rpc_json','')
-    if method not in ('nearest','bilinear') or not isinstance(rpc_json,str) or len(rpc_json)>16384:
+    if method not in ('nearest','bilinear') or not isinstance(rpc_json,str) or len(rpc_json)>65536:
         raise ValueError("روش بازنمونه‌گیری یا طول متن مدل سنجنده معتبر نیست.")
     rpc = body['mode'] == 'rpc'
     production = body['action'] == 'start'
-    params = (stamps,rpc,rpc_json,method,body.get('epsg',0),body.get('pixel',0))
+    params = (stamps,rpc,rpc_json,method,output,body.get('epsg',0),body.get('pixel',0))
     if production and body.get('preview_job') and previous != (body['preview_job'], params):
         raise ValueError(CHANGED)
     notes = []
     if not rpc:
         notes.append("بازفرافکنیِ ورودی آماده بر اساس تأیید کاربر انجام می‌شود. تصحیح سنجنده اجرا نشده است.")
     with ExitStack() as stack:
-        datasets = [stack.enter_context(open_tiff(s[0][0],sidecars=True)) for s in stamps]
+        datasets = [stack.enter_context(open_raster(s[0][0],sidecars=True)) for s in stamps]
         images = datasets[:-1] if rpc else datasets
         grids.check_images(images)
         model = Model(*datasets,rpc_json,stop=stop) if rpc else None
         if model and model.metadata['edge_terrain_samples'] < model.metadata['edge_samples']:
             notes.append("ارتفاع بخشی از مرز موجود نیست. گسترهٔ شبکه تقریبی است و بخش بی‌ارتفاع ماسک می‌شود.")
         grid = grids.grid_for(images,model,*params[-2:],notes)
+        ortho_export.validate(output,images[0],grid,notes)
         stop()
         text = body.get('checkpoints','')
         accuracy = checkpoints(text,grid)
         procedure = 'RPC00B + DEM' if rpc else 'User-confirmed ortho reprojection / first valid mosaic'
-        report = dict(version=__version__,procedure=procedure,method=method,**grid.info(),
+        report = dict(version=__version__,procedure=procedure,method=method,output=output,extra=None,**grid.info(),
                       coverage_basis="all output pixels" if production else "sampled output pixel centres",
                       validity="all data bands finite and unmasked, nonzero alpha, valid terrain where required",
                       sensor=model.metadata if model else None)
@@ -242,6 +254,8 @@ def prepare(scanner, folder, body, previous, progress, stop):
                 entry.update(contribution=100*count/total,valid_pixels_used=count)
             if sum(counts)<total:
                 notes.append("بخش شفاف فاقد دادهٔ معتبر است. مرز چرخیدهٔ تصویر، ماسک یا نبود ارتفاع ممکن است علت باشد.")
+            if output=='ecw' and sum(counts)<total:
+                raise ValueError(ortho_export.ECW_LAYOUT)
             if staging:
                 tif = staging/'ortho.tif'
                 with open_tiff(tif) as verify:
@@ -249,6 +263,10 @@ def prepare(scanner, folder, body, previous, progress, stop):
                             verify.transform != grid.affine or verify.dtypes != images[0].dtypes):
                         raise ValueError("ساختار خروجی با شبکهٔ درخواست‌شده مطابق نیست.")
                     accuracy = checkpoints(text,grid,verify)
+                    if output!='tif':
+                        extra = ortho_export.deliver(verify,staging,output,sum(counts)<total,stop,progress)
+                        extra['sha256'] = checksum(staging/extra['file'],stop)
+                        report['extra'] = extra
                 report['output_sha256'] = checksum(tif,stop)
             report.update(coverage=100*sum(counts)/total,overlap=100*overlap/total,
                           valid_pixels=sum(counts),sample_count=total,accuracy=accuracy,
@@ -306,6 +324,8 @@ class Service:
 
     def request(self,body):
         action = body.get('action')
+        if action == 'formats':
+            return formats()
         with self.lock:
             if action == 'cancel':
                 if body.get('job') and body['job'] != self.state['job']:
@@ -359,6 +379,6 @@ class Service:
             if not any('\u0600' <= c <= '\u06ff' for c in message):
                 message = BAD
         except Exception:
-            message = "پردازش انجام نشد. سلامت TIFF، مبنای مختصات، دسترسی به پوشه و فضای دیسک را بررسی کنید."
+            message = "پردازش انجام نشد. سلامت فایل تصویر، مبنای مختصات، دسترسی به پوشه و فضای دیسک را بررسی کنید."
         with self.lock:
             self.state.update(phase='failed',message=message)

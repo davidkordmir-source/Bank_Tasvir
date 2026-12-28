@@ -1,12 +1,11 @@
 """Offline ground-to-sensor map for RPC00B scenes over ellipsoidal terrain.
 
-The caller opens verified TIFFs and obtains explicit vertical datum confirmation.
+The caller opens verified rasters and obtains explicit vertical datum confirmation.
 No GDAL filename, geoid conversion or sidecar lookup comes from RPC metadata.
 """
 import hashlib
 import json
 import math
-import re
 
 import numpy as np
 from rasterio.errors import RasterioError
@@ -15,58 +14,27 @@ from rasterio.transform import RPCTransformer
 from rasterio.warp import transform
 from rasterio.windows import Window
 
-BAD_RPC = "مدل RPC00B معتبر نیست. فیلدهای GDAL، مقیاس‌ها و ۲۰ ضریب هر چندجمله‌ای را بررسی کنید."
+from . import rpc_text
+from .rpc_text import BAD_RPC
+
 BAD_GEOMETRY = "هندسهٔ RPC وارون‌پذیر نیست یا با ابعاد صحنه و محدودهٔ مدل سازگار نیست."
 BAD_DEM = "مدل ارتفاع باید GeoTIFF تک‌باند زمین‌مرجع با مختصات WGS84 جغرافیایی، UTM یا EPSG:3857 باشد."
 BAD_HEIGHT = "ارتفاع بیضوی WGS84 بر حسب متر لازم است. ارتفاع ژئوئیدی یا واحد ناشناخته را ابتدا تبدیل کنید."
 NO_TERRAIN = "در نمونه‌های صحنه ارتفاع معتبری پیدا نشد. پوشش، NoData و دامنهٔ ارتفاع RPC را بررسی کنید."
 _LIMIT = 1024 * 1024
-_SCALARS = {a+"_"+b for a in ("LAT", "LONG", "HEIGHT", "LINE", "SAMP") for b in ("OFF", "SCALE")}
-_COEFFS = {a+"_"+b+"_COEFF" for a in ("LINE", "SAMP") for b in ("DEN", "NUM")}
-
-
-def _number(value):
-    if isinstance(value, bool) or not isinstance(value, (str, float, int)):
-        raise ValueError(BAD_RPC)
-    if isinstance(value, str) and not re.fullmatch(
-            r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?", value.strip()):
-        raise ValueError(BAD_RPC)
-    result = float(value)
-    if not math.isfinite(result) or abs(result) > 1e10:
-        raise ValueError(BAD_RPC)
-    return result
-
-
-def _unique(pairs):
-    data = dict(pairs)
-    if len(data) != len(pairs):
-        raise ValueError(BAD_RPC)
-    return data
 
 
 def _parse(source, text):
-    if not isinstance(text, str) or len(text) > 16384:
+    if not isinstance(text, str) or len(text) > rpc_text.LIMIT or (text and not text.strip()):
         raise ValueError(BAD_RPC)
     embedded = source.tags(ns="RPC")
     if embedded and text.strip():
         raise ValueError("تصویر RPC داخلی دارد. متن RPC دستی را پاک کنید.")
     if not embedded and not text.strip():
-        raise ValueError("مدل سنجنده پیدا نشد. تصویر با RPC داخلی یا متن JSON مدل RPC00B لازم است.")
+        raise ValueError("مدل سنجنده پیدا نشد. تصویر با RPC داخلی یا مدل RPC00B از JSON، RPB، TXT یا XML لازم است.")
     try:
-        data = embedded or json.loads(text, object_pairs_hook=_unique)
-        fields = _SCALARS | _COEFFS
-        if not isinstance(data, dict) or not fields <= data.keys() <= fields | {"ERR_BIAS", "ERR_RAND"}:
-            raise ValueError(BAD_RPC)
-        args = {}
-        for name, value in data.items():
-            if name in _COEFFS:
-                values = value.split() if isinstance(value, str) else value
-                if not isinstance(values, list) or len(values) != 20:
-                    raise ValueError(BAD_RPC)
-                args[name.lower()] = [_number(v) for v in values]
-            else:
-                args[name.lower()] = _number(value)
-        rpc = RPC(**args)
+        data, origin = ((rpc_text.validate(embedded), "embedded") if embedded else rpc_text.parse(text))
+        rpc = RPC(**{name.lower(): value for name, value in data.items()})
     except (TypeError, OverflowError, RecursionError, ValueError) as exc:
         raise ValueError(BAD_RPC) from exc
     if (not 1e-10 < rpc.lat_scale <= 90 or not 1e-10 < rpc.long_scale <= 180
@@ -74,7 +42,7 @@ def _parse(source, text):
             or not 1e-8 < rpc.height_scale <= 100000 or abs(rpc.height_off) > 12000
             or min(rpc.line_scale, rpc.samp_scale) <= 0):
         raise ValueError(BAD_RPC)
-    return rpc, "embedded" if embedded else "json"
+    return rpc, origin
 
 
 def _terms(x, y, z):
@@ -171,6 +139,8 @@ class Model:
             "terrain_sampling": "bilinear, valid neighbours only; no gap filling",
             "normalized_domain": [-1, 1],
         }
+        if origin != "embedded":
+            self.metadata["supplied_sha256"] = hashlib.sha256(rpc_json.encode("utf-8")).hexdigest()
         self.footprint = self._perimeter(source_ds.width, source_ds.height)
 
     def _read(self, col, row):

@@ -6,7 +6,7 @@ import threading
 
 from .catalog import connection
 from .facets import LIVE, ACTIVE
-from .safety import TIFF_EXTENSIONS, regular_file
+from .safety import IMAGE_EXTENSIONS, regular_file
 
 
 def matches(row, info):
@@ -15,7 +15,7 @@ def matches(row, info):
 
 
 def checked_path(row):
-    path = regular_file(row["path"], allow_share=True, suffixes=TIFF_EXTENSIONS)
+    path = regular_file(row["path"], allow_share=True, suffixes=IMAGE_EXTENSIONS)
     if not matches(row, path.stat()):
         raise ValueError("تصویر تغییر کرده است. منتظر همگام‌سازی بمانید.")
     return path

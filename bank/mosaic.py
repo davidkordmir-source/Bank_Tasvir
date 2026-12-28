@@ -21,7 +21,7 @@ from rasterio.windows import Window
 
 from . import analysis, cartography, catalog, districts, native_pixels as pixels, studio
 from .duplicates import checked_path
-from .safety import _companions, open_tiff
+from .safety import _companions, open_raster
 
 # Field of view, clearer sky, finer sampling and newer known acquisition.
 WEIGHTS = {
@@ -109,7 +109,7 @@ def layer(row,bounds,width,height,stop,cache):
     if cached is not None:
         return cached
     check(stop)
-    with open_tiff(row["path"],sidecars=True) as ds:
+    with open_raster(row["path"],sidecars=True) as ds:
         if not ds.crs or ds.transform.is_identity or not ds.transform.determinant or ds.count>32:
             raise ValueError(BAD)
         grid = source_grid(ds,bounds,width,height)

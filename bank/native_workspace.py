@@ -34,7 +34,16 @@ from .native_gallery import TEAL, Cards, Gallery, fa, icon
 from .native_map import Map
 from .native_theme import THEMES, apply
 from .native_ui import Worker
-from .safety import local_output
+from .safety import IMAGE_EXTENSIONS, JP2_EXTENSIONS, TIFF_EXTENSIONS, local_output
+
+
+def file_filter(title, extensions):
+    return f"{title} ({' '.join('*'+ext for ext in sorted(extensions))})"
+
+
+TIFF_FILTER = file_filter("GeoTIFF", TIFF_EXTENSIONS)
+IMAGE_FILTER = ";;".join((file_filter("تصاویر", IMAGE_EXTENSIONS), TIFF_FILTER,
+                         file_filter("JPEG 2000", JP2_EXTENSIONS), "ECW (*.ecw)"))
 
 
 class ActionButton(QPushButton):
@@ -152,7 +161,7 @@ class Workspace(BasemapControls):
         self.image_btn.setCheckable(True)
         self.base_btn.setChecked(True)
         self.base_btn.setToolTip("نقشهٔ پایه")
-        self.image_btn.setToolTip("نمایش TIFF انتخابی روی نقشه  •  Ctrl+I")
+        self.image_btn.setToolTip("نمایش تصویر انتخابی روی نقشه  •  Ctrl+I")
         self.studio_btn = action("استودیوی آرشیو", "Grid2X2", self.open_studio,
                                  "استودیوی آرشیو  •  Ctrl+Shift+G", "mode")
         self.workbench_btn = action("کارگاه", "PanelRight", self.open_workbench,
@@ -392,7 +401,7 @@ class Workspace(BasemapControls):
     def image_mode(self, enabled):
         if enabled and not self.items:
             self.show_tab(0)
-            self.feedback("برای نمایش روی نقشه، پوشهٔ TIFF را به آرشیو اضافه کنید.")
+            self.feedback("برای نمایش روی نقشه، پوشهٔ تصاویر را به آرشیو اضافه کنید.")
             enabled = False
         if enabled:
             item = self.row()
@@ -421,7 +430,7 @@ class Workspace(BasemapControls):
         self.stack.addWidget(panel)
         row(
             layout,
-            action("باز کردن TIFF", "FileImage", self.direct, "باز کردن تصویر اصلی • Ctrl+O"),
+            action("باز کردن تصویر", "FileImage", self.direct, "باز کردن تصویر اصلی • Ctrl+O"),
             action(
                 "افزودن پوشه",
                 "FolderPlus",
@@ -843,8 +852,10 @@ class Workspace(BasemapControls):
                     Path(item["name"]).stem, Qt.ElideMiddle, 144
                 )
             )
+            suffix = Path(item["name"]).suffix.lower()
+            kind = "TIFF" if suffix in TIFF_EXTENSIONS else suffix[1:].upper()
             self.selected_meta.setText(
-                fa(f"{item['width'] or '—'} × {item['height'] or '—'}   ·   TIFF")
+                fa(f"{item['width'] or '—'} × {item['height'] or '—'}") + (f"   ·   {kind}" if kind else "")
             )
             self.inspect_btn.setText("بازرس تصویر")
             self.inspect_btn.setIcon(icon("ScanSearch", self.theme.on_accent))

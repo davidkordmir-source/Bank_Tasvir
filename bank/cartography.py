@@ -16,7 +16,7 @@ import shapely
 
 from . import analysis, geo, studio
 from .duplicates import checked_path
-from .safety import open_tiff
+from .safety import open_raster
 
 WGS = "EPSG:4326"
 WEB = "EPSG:3857"
@@ -113,7 +113,7 @@ def grid(body,layers,output):
 
 
 def sample(item,layer,options):
-    with open_tiff(checked_path(item),sidecars=True) as ds:
+    with open_raster(checked_path(item),sidecars=True) as ds:
         if (not ds.crs or ds.transform.is_identity or not ds.transform.determinant or ds.count>32
                 or np.dtype(ds.dtypes[0]).kind not in "iuf" or ds.dtypes[0] in ("int64","uint64")):
             raise ValueError("نوع داده یا تعداد باند برای بازنمونه‌گیری پشتیبانی نمی‌شود.")

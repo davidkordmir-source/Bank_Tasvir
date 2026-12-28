@@ -1,5 +1,6 @@
 """Offline Chromium workflow from main.py. Only disposable synthetic landscape data."""
 from hashlib import sha256
+import json
 from pathlib import Path
 import os
 import shutil
@@ -12,6 +13,7 @@ from rasterio.transform import from_origin
 from rasterio.warp import transform
 
 from district_smoke import launch
+from test_ortho_formats import make_jp2
 from test_ortho_model import make_scene
 
 
@@ -19,6 +21,8 @@ def fixtures(folder):
     _, _, rpc = make_scene(folder, size=512)
     raw, _, _ = make_scene(folder.parent / "external", size=512, embedded=False)
     raw.rename(folder / "grassland.btf")
+    make_jp2(folder / "pasture.JP2", value=311)
+    make_jp2(folder / "river.j2k", size=512, georef=False, value=217)
     for i in range(2):
         with rasterio.open(folder / f"field-{i}.tif", "w", driver="GTiff", width=320, height=160,
                            count=1, dtype="uint16", crs=32632, tiled=True,
@@ -50,23 +54,42 @@ def check(browser, base):
     rpc = fixtures(folder)
     original = hashes(folder)
     with launch(browser, base / "catalog", offline_start=True) as (page, _):
-        page.set_default_timeout(20000)
+        page.set_default_timeout(45000)
         page.locator("button.add").click()
         page.locator("#folder").fill(str(folder))
         page.get_by_text("شروع فهرست‌سازی").click()
-        expect(page.locator("article")).to_have_count(5, timeout=45000)
+        expect(page.locator("article")).to_have_count(7, timeout=45000)
         page.locator(".wb-link").click()
-        page.get_by_role("button", name="تولید ارتوفوتو", exact=True).click()
+        with page.expect_response(lambda r:r.url.endswith('/api/ortho') and
+                                  r.request.post_data_json.get('action')=='formats') as capabilities:
+            page.get_by_role("button", name="تولید ارتوفوتو", exact=True).click()
+        drivers = capabilities.value.json()
+        assert drivers['jp2'] and drivers['jp2_write']
         panel = page.locator(".ortho")
+        guide = panel.locator(".ortho-formats")
+        expect(guide.locator("summary")).to_contain_text("JP2 فعال")
+        expect(guide.locator("summary")).to_contain_text("ECW فعال" if drivers['ecw'] else "ECW غیرفعال")
+        guide.locator("summary").click()
+        expect(guide).to_contain_text("OpenJPEG")
+        if not drivers['ecw_installed']:
+            expect(guide).to_contain_text("GeoTIFF")
+        guide.locator("summary").click()
+        output = panel.get_by_label("قالب خروجی")
+        expect(output).to_have_value("tif")
+        expect(output.locator("option[value=jp2]")).to_be_enabled()
+        if not drivers['ecw_write']:
+            expect(output.locator("option[value=ecw]")).to_be_disabled()
         stage = panel.locator(".ortho-stage")
         preview = panel.get_by_role("button", name="پیش‌نمایش", exact=True)
         create = panel.get_by_role("button", name="تولید GeoTIFF")
         source = panel.get_by_label("تصویر ماهواره‌ای")
         spacing = panel.get_by_label("اندازهٔ پیکسل")
         confirmed = panel.get_by_role("checkbox")
+        dem = panel.get_by_label("مدل ارتفاع تک‌باند")
+        expect(dem.locator("option").filter(has_text="pasture.JP2")).to_have_count(0)
         expect(preview).to_be_disabled()
         select_file(source, "meadow.tif")
-        select_file(panel.get_by_label("مدل ارتفاع تک‌باند"), "terrain.tif")
+        select_file(dem, "terrain.tif")
         expect(preview).to_be_disabled()
         confirmed.check()
         spacing.fill("۰")
@@ -99,7 +122,7 @@ def check(browser, base):
         preview.click()
         expect(stage.get_by_role("alert")).to_be_visible()
         expect(create).to_be_disabled()
-        panel.get_by_text("مدل سنجندهٔ داخل تصویر یا JSON").click()
+        panel.get_by_text("مدل سنجندهٔ داخل تصویر یا فایل RPC").click()
         panel.get_by_label("فایل مدل RPC").set_input_files(
             {"name": "rpc.json", "mimeType": "application/json", "buffer": rpc.encode()})
         expect(panel.get_by_label("مدل RPC", exact=True)).to_have_value(rpc)
@@ -107,12 +130,75 @@ def check(browser, base):
         expect(create).to_be_enabled()
         print("Missing model rejected, external local JSON model preview passed")
 
+        select_file(source, "river.j2k")
+        expect(confirmed).not_to_be_checked()
+        expect(panel.get_by_label("مدل RPC", exact=True)).to_have_value("")
+        confirmed.check()
+        preview.click()
+        expect(stage.get_by_role("alert")).to_be_visible()
+        expect(create).to_be_disabled()
+        panel.get_by_label("فایل مدل RPC").set_input_files(
+            {"name": "oversize.txt", "mimeType": "text/plain", "buffer": b"x"*65537})
+        expect(panel.locator(".ortho-text [role=alert]")).to_be_visible()
+        expect(preview).to_be_disabled()
+        xml = "<RPC>" + "".join(f"<{k}>{v}</{k}>" for k,v in json.loads(rpc).items()) + "</RPC>"
+        panel.get_by_label("فایل مدل RPC").set_input_files(
+            {"name": "river.xml", "mimeType": "application/xml", "buffer": xml.encode()})
+        expect(panel.get_by_label("مدل RPC", exact=True)).to_have_value(xml)
+        expect(preview).to_be_enabled()
+        preview.click()
+        expect(create).to_be_enabled()
+        output.select_option("jp2")
+        expect(create).to_be_disabled()
+        preview.click()
+        expect(create).to_be_enabled()
+        create.click()
+        expect(stage.locator(".wb-path")).to_be_visible()
+        sensor = Path(stage.locator(".wb-path").inner_text())
+        assert sensor != first
+        with rasterio.open(sensor / "ortho.tif") as ds:
+            assert ds.crs.to_epsg()==32632 and ds.count==1 and ds.dtypes==("uint16",)
+            assert np.mean(ds.dataset_mask()>0)>.65
+            np.testing.assert_array_equal(ds.read(1,masked=True).compressed(),217)
+            with rasterio.open(sensor / "ortho.jp2") as copy:
+                assert copy.driver=="JP2OpenJPEG" and copy.crs==ds.crs and copy.transform.almost_equals(ds.transform)
+                np.testing.assert_array_equal(copy.read(1),ds.read(1))
+                np.testing.assert_array_equal(copy.read(copy.count)>0,ds.dataset_mask()>0)
+        expect(stage.locator(".ortho-extra")).to_contain_text("ortho.jp2")
+        stage.locator(".ortho-extra summary").click()
+        expect(stage.locator(".ortho-extra code")).to_have_text(sha256((sensor/"ortho.jp2").read_bytes()).hexdigest())
+        print("JPEG 2000 codestream: RPC required, XML + DEM, GeoTIFF and JP2 with alpha passed")
+
         panel.get_by_role("button", name="ارتوفوتوی آماده").click()
+        expect(page.get_by_title("بستن کارگاه")).to_be_in_viewport()
+        options = panel.get_by_label("افزودن ارتوفوتو")
+        expect(options.locator("option").filter(has_text="river.j2k")).to_be_disabled()
+        select_file(options, "pasture.JP2")
+        expect(confirmed).not_to_be_checked()
+        expect(preview).to_be_disabled()
+        confirmed.check()
+        spacing.fill("2")
+        panel.get_by_label("بازنمونه‌گیری").select_option("nearest")
+        preview.click()
+        expect(create).to_be_enabled()
+        create.click()
+        expect(stage.locator(".wb-path")).to_be_visible()
+        converted = Path(stage.locator(".wb-path").inner_text())
+        assert converted not in (first, sensor)
+        with rasterio.open(converted / "ortho.tif") as ds:
+            assert ds.driver=="GTiff" and ds.crs.to_epsg()==32632 and ds.shape==(128,128)
+            assert ds.transform==from_origin(500000,4990000,2,2) and ds.dataset_mask().all()
+            np.testing.assert_array_equal(ds.read(1),311)
+        with rasterio.open(converted / "ortho.jp2") as ds:
+            assert ds.driver=="JP2OpenJPEG" and ds.crs.to_epsg()==32632 and ds.shape==(128,128)
+            np.testing.assert_array_equal(ds.read(1),311)
+        output.select_option("tif")
+        panel.get_by_label("خروج از موزاییک").click()
+        print("Real JP2 matched source grid and pixels; DEM exclusion and decoder guide passed")
         panel.get_by_text("جست‌وجو در تمام پوشه‌های متصل").click()
         panel.get_by_label("جست‌وجوی فایل").fill("field")
         panel.get_by_role("button", name="جست‌وجو", exact=True).click()
         expect(panel.locator(".ortho-search p")).to_contain_text("۲ فایل")
-        options = panel.get_by_label("افزودن ارتوفوتو")
         select_file(options, "field-0")
         select_file(options, "field-1")
         panel.get_by_label("افزایش اولویت").last.click()
@@ -155,7 +241,7 @@ def check(browser, base):
 
 
 if __name__ == "__main__":
-    expect.set_options(timeout=20000)
+    expect.set_options(timeout=45000)
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
         check(browser, Path(tmp))

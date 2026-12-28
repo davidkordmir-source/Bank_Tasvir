@@ -145,7 +145,7 @@ class MosaicTest(unittest.TestCase):
         self.sync()
         first = self.render()
         self.assertEqual(self.render(None)["items"],first["items"])
-        with patch.object(mosaic,"open_tiff",side_effect=AssertionError("cached raster")):
+        with patch.object(mosaic,"open_raster",side_effect=AssertionError("cached raster")):
             self.assertEqual(self.render(),first)
             self.assertEqual(self.render(offline=[str(self.folder)])["valid"],0)
             self.assertEqual(self.render(root_id=0)["valid"],0)

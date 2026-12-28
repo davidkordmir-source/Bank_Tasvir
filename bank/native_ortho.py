@@ -15,11 +15,11 @@ from . import safety
 from .native_cartography import combo, field, text
 from .native_gallery import fa, icon, tooltip
 from .native_ui import button
-from .native_workspace import flexible, label, page, row
+from .native_workspace import IMAGE_FILTER, TIFF_FILTER, flexible, label, page, row
 
 
-TIFF = "TIFF (*.tif *.tiff *.geotiff *.btf *.tf8)"
 LOCAL = QFileDialog.DontResolveSymlinks
+TIFF_HELP = "فایل اصلی GeoTIFF، پیش‌نمایش و گزارش در یک پوشهٔ تازه ذخیره می‌شوند."
 
 
 class Confirmation(QCheckBox):
@@ -108,12 +108,18 @@ class Notes(QPlainTextEdit):
         self.insertPlainText(incoming)
 
     def load(self, extension):
+        if extension == "rpc":
+            file_filter = "RPC00B (*.json *.xml *.rpb *.txt)"
+            suffixes = {".json", ".xml", ".rpb", ".txt"}
+        else:
+            file_filter = "CSV (*.csv)"
+            suffixes = {".csv"}
         name, _ = QFileDialog.getOpenFileName(
-            self, self.accessibleName(), "", f"{extension.upper()} (*.{extension})", options=LOCAL)
+            self, self.accessibleName(), "", file_filter, options=LOCAL)
         if not name:
             return
         try:
-            path = safety.regular_file(name, suffixes={"." + extension})
+            path = safety.regular_file(name, suffixes=suffixes)
             with path.open("rb") as f:
                 data = f.read(self.limit * 4 + 4)
             content = data.decode("utf-8-sig")
@@ -129,6 +135,7 @@ class Orthophoto(QDialog):
         super().__init__(host)
         self.host = host
         self.service = host.scanner.ortho
+        self.formats = self.service.request({"action": "formats"})
         self.setObjectName("orthophoto")
         self.setWindowTitle("کارگاه ارتوفوتو   •   بانک تصویر")
         self.setWindowFlags(self.windowFlags() | Qt.WindowMaximizeButtonHint | Qt.WindowMinimizeButtonHint)
@@ -212,7 +219,28 @@ class Orthophoto(QDialog):
         col.addWidget(self.mode)
         self.guide = text("", "hint")
         col.addWidget(self.guide)
-        self.browse = button("انتخاب TIFF", self.pick)
+
+        def driver(name):
+            available = self.formats[name]
+            status = "فعال" if available else "غیرفعال"
+            badge = label(f"‎{name.upper()}   ·   {status}", "live")
+            badge.setProperty("alert", not available)
+            badge.setToolTip(tooltip(self.formats[name + "_help"]))
+            return badge
+
+        self.format_help = button("راهنمای قالب‌ها", self.toggle_help)
+        self.format_help.setCheckable(True)
+        self.format_help.setObjectName("quiet")
+        row(col, driver("jp2"), None, driver("ecw"), None, self.format_help)
+        self.format_info = text(
+            self.formats["jp2_help"] + "\n" + self.formats["ecw_help"] +
+            "\nبرای تبدیل محلی، GeoTIFF تازه بسازید و مختصات، باندها، ماسک و مدل سنجنده را بررسی کنید. "
+            "زمین‌مرجع بودن تصویر به‌تنهایی نشان نمی‌دهد که ارتوتصحیح شده است.", "hint")
+        self.format_info.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
+        self.format_info.hide()
+        col.addWidget(self.format_info)
+        self.browse = button("انتخاب فایل تصویر", self.pick)
+        self.browse.setToolTip("TIFF، JPEG 2000 یا ECW با درایور محلی دارای مجوز")
         self.archive = button("انتخاب فعلی آرشیو", self.current)
         self.archive.setToolTip("در پنجرهٔ اصلی تصویر را انتخاب کنید و سپس این دکمه را بزنید.")
         row(col, self.browse, self.archive)
@@ -230,9 +258,13 @@ class Orthophoto(QDialog):
         self.down = button("پایین‌تر", lambda: self.move(1))
         self.remove = button("حذف از فهرست", lambda: self.move(0))
         row(col, self.up, self.down, self.remove)
+        self.ecw_license = Confirmation("مجوز استفاده از درایور محلی ECW را دارم.")
+        self.ecw_license.toggled.connect(self.changed)
+        col.addWidget(self.ecw_license)
         self.sensor, meta = page()
         col.addWidget(self.sensor)
         self.dem_button = button("انتخاب DEM", lambda: self.pick(True))
+        self.dem_button.setToolTip("مدل ارتفاعی تک‌باند GeoTIFF")
         row(meta, label("ارتفاع زمین", "heading"), self.dem_button,
             button("از آرشیو", lambda: self.current(True)))
         self.dem_title = flexible(label("", "hint"))
@@ -241,18 +273,19 @@ class Orthophoto(QDialog):
         self.heights.toggled.connect(self.changed)
         meta.addWidget(self.heights)
         meta.addWidget(text("ارتفاع از سطح دریا را ابتدا به ارتفاع بیضوی تبدیل کنید.", "hint"))
-        self.external = Confirmation("ورود ضرایب RPC از JSON")
+        self.external = Confirmation("ورود دستی یا انتخاب فایل RPC00B")
         meta.addWidget(self.external)
-        self.rpc = Notes(self, "GDAL RPC  •  LINE_OFF, SAMP_OFF, …", 16384)
+        self.rpc = Notes(self, "RPC00B  •  GDAL JSON, XML, RPB, _RPC.TXT", 65536)
         self.rpc.textChanged.connect(self.changed)
         self.rpc_box, box = page()
         box.addWidget(self.rpc)
-        box.addWidget(button("خواندن فایل JSON", lambda: self.rpc.load("json")))
+        self.load_rpc = button("انتخاب فایل RPC  •  JSON، XML، RPB، TXT", lambda: self.rpc.load("rpc"))
+        box.addWidget(self.load_rpc)
         self.rpc_box.hide()
         self.external.toggled.connect(self.rpc_box.setVisible)
         self.external.toggled.connect(self.changed)
         meta.addWidget(self.rpc_box)
-        meta.addWidget(text("پیش‌فرض از RPC داخلی TIFF استفاده می‌کند. بازسازی عکس خام هوایی و پهپادی پشتیبانی نمی‌شود.", "hint"))
+        meta.addWidget(text("اگر RPC داخلی وجود ندارد، مدل همان تصویر را وارد کنید. عکس خام هوایی و پهپادی پشتیبانی نمی‌شود.", "hint"))
         self.confirm = Confirmation("ورودی‌ها قبلاً تصحیح ارتفاعی شده‌اند.")
         self.confirm.toggled.connect(self.changed)
         col.addWidget(self.confirm)
@@ -281,8 +314,35 @@ class Orthophoto(QDialog):
             ("دوخطی  •  تصاویر پیوسته", "bilinear"), ("نزدیک‌ترین همسایه  •  کلاس‌ها", "nearest")])
         self.method.currentIndexChanged.connect(self.changed)
         col.addWidget(self.method)
-        col.addWidget(text("ابتدا پیش‌نمایش را بررسی کنید. با تولید نهایی، تصویر، پیش‌نمایش و گزارش در پوشه‌ای جدید ذخیره می‌شوند.", "hint"))
+        col.addWidget(label("قالب محصول", "heading"))
+        options = [("فقط GeoTIFF", "tif")]
+        for name in ("jp2", "ecw"):
+            status = "" if self.formats[name + "_write"] else "    ·    غیرفعال"
+            options.append(("GeoTIFF  +  " + name.upper() + status, name))
+        self.delivery = combo("قالب محصول", options)
+        col.addWidget(self.delivery)
+        self.write_help = text(TIFF_HELP, "hint")
+        col.addWidget(self.write_help)
+        self.write_license = Confirmation("مجوز نوشتن ECW را دارم و افت کیفیت را می‌پذیرم.")
+        self.write_license.hide()
+        self.write_license.toggled.connect(self.changed)
+        col.addWidget(self.write_license)
+        self.delivery.currentIndexChanged.connect(self.output_changed)
         col.addStretch()
+
+    def output_changed(self):
+        name = self.delivery.currentData()
+        self.write_license.setChecked(False)
+        self.write_license.setVisible(name == "ecw" and self.formats["ecw_write"])
+        if name == "tif":
+            message = TIFF_HELP
+        else:
+            message = self.formats[name + "_write_help"]
+            if self.formats[name + "_write"]:
+                message += " فایل اصلی GeoTIFF نیز ذخیره می‌شود. هنگام فشرده‌سازی، توقف ممکن است زمان ببرد."
+        self.write_help.setText(message)
+        self.generate.setText("تولید GeoTIFF" if name == "tif" else "تولید هر دو فایل")
+        self.changed()
 
     def check_page(self):
         col = self.scroll_page()
@@ -351,11 +411,16 @@ class Orthophoto(QDialog):
         self.next.setVisible(index == 0)
         self.next.setText("ادامه   •   تنظیم شبکهٔ خروجی")
 
+    def toggle_help(self):
+        self.format_info.setVisible(self.format_help.isChecked())
+        if self.format_help.isChecked():
+            self.pages.widget(0).ensureWidgetVisible(self.format_info)
+
     def switch_mode(self):
         self.raw = self.mode.currentData() == "rpc"
         self.entries = self.sources[self.mode.currentData()]
         self.guide.setText(
-            "یک تصویر ماهواره‌ای TIFF با مدل RPC و یک مدل ارتفاعی زمین انتخاب کنید."
+            "یک تصویر ماهواره‌ای با مدل RPC و یک فایل ارتفاعی GeoTIFF انتخاب کنید."
             if self.raw else "۱ تا ۸ ارتوفوتوی زمین‌مرجع را به ترتیب اولویت اضافه کنید. این روش فقط بازفرافکنی می‌کند.")
         self.sensor.setVisible(self.raw)
         self.order_info.setVisible(not self.raw)
@@ -373,14 +438,32 @@ class Orthophoto(QDialog):
     def pick(self, dem=False):
         if dem or self.raw:
             path, _ = QFileDialog.getOpenFileName(
-                self, "انتخاب مدل ارتفاعی" if dem else "تصویر ماهواره‌ای", "", TIFF, options=LOCAL)
+                self, "انتخاب مدل ارتفاعی" if dem else "تصویر ماهواره‌ای", "",
+                TIFF_FILTER if dem else IMAGE_FILTER, options=LOCAL)
             paths = [path] if path else []
         else:
-            paths, _ = QFileDialog.getOpenFileNames(self, "انتخاب ارتوفوتو", "", TIFF, options=LOCAL)
+            paths, _ = QFileDialog.getOpenFileNames(self, "انتخاب ارتوفوتو", "", IMAGE_FILTER, options=LOCAL)
         if paths:
             self.add([("path", path, path) for path in paths], dem)
 
     def add(self, items, dem):
+        # The service re-checks the actual path and driver in its worker.
+        # This early check gives guidance without opening an unsupported file.
+        suffixes = {Path(item[2]).suffix.lower() for item in items}
+        if dem and not suffixes <= safety.TIFF_EXTENSIONS:
+            self.notify("برای مدل ارتفاعی، GeoTIFF تک‌باند انتخاب کنید.", True)
+            return
+        if not suffixes <= safety.IMAGE_EXTENSIONS:
+            self.notify("قالب تصویر پشتیبانی نمی‌شود. راهنمای قالب‌ها را ببینید.", True)
+            return
+        for key, extensions in (("jp2", safety.JP2_EXTENSIONS), ("ecw", {".ecw"})):
+            if suffixes & extensions and not self.formats[key]:
+                self.format_help.setChecked(True)
+                self.toggle_help()
+                self.notify(self.formats[key + "_help"], True)
+                return
+        self.format_help.setChecked(False)
+        self.toggle_help()
         if dem:
             self.dem = items[0]
             self.heights.setChecked(False)
@@ -401,6 +484,9 @@ class Orthophoto(QDialog):
         self.refresh_list(len(self.entries)-1)
 
     def refresh_list(self, selected=0):
+        self.has_ecw = any(Path(path).suffix.lower() == ".ecw" for _, _, path in self.entries)
+        self.ecw_license.setVisible(self.has_ecw)
+        self.ecw_license.setChecked(False)
         self.files.clear()
         for i, (kind, _, path) in enumerate(self.entries, 1):
             item = QListWidgetItem(f"{fa(i)}   {'آرشیو' if kind == 'id' else 'فایل'}   ·   ‎{Path(path).name}")
@@ -454,7 +540,14 @@ class Orthophoto(QDialog):
         self.product_job = ""
         self.output.hide()
         self.buttons()
-        self.notify("بعد از انتخاب منابع و شبکه، پیش‌نمایش را بررسی کنید.")
+        if self.output_supported():
+            self.notify("بعد از انتخاب منابع و شبکه، پیش‌نمایش را بررسی کنید.")
+        else:
+            self.notify("این قالب خروجی غیرفعال است. در گام دوم قالب دیگری انتخاب کنید.", True)
+
+    def output_supported(self):
+        output = self.delivery.currentData()
+        return output == "tif" or self.formats[output + "_write"]
 
     def buttons(self):
         self.pages.setEnabled(not self.running)
@@ -462,8 +555,9 @@ class Orthophoto(QDialog):
         self.progress.setVisible(self.running)
         for control in (self.check, self.checkpoints, self.load_csv):
             control.setEnabled(bool(self.product_job) and not self.running)
-        self.preview.setEnabled(not self.running)
-        self.generate.setEnabled(bool(self.preview_job) and not self.running)
+        supported = self.output_supported()
+        self.preview.setEnabled(supported and not self.running)
+        self.generate.setEnabled(supported and bool(self.preview_job) and not self.running)
         for btn in (self.preview, self.generate):
             primary = (self.generate if self.preview_job else self.preview)
             btn.setObjectName("primary" if btn is primary and not self.running else "")
@@ -473,7 +567,23 @@ class Orthophoto(QDialog):
         if not self.entries:
             self.step(0)
             raise ValueError("ابتدا تصویر ورودی را انتخاب کنید.")
-        args = {"mode": self.mode.currentData(), "method": self.method.currentData()}
+        output = self.delivery.currentData()
+        args = {"mode": self.mode.currentData(), "method": self.method.currentData(), "output": output}
+        if not self.output_supported():
+            self.step(1)
+            raise ValueError(self.formats[output + "_write_help"])
+        if output == "ecw":
+            if not self.write_license.isChecked():
+                self.step(1)
+                self.pages.widget(1).ensureWidgetVisible(self.write_license)
+                raise ValueError("مجوز تولید فایل ECW را تأیید کنید.")
+            args["ecw_write_confirmed"] = True
+        if self.has_ecw:
+            if not self.ecw_license.isChecked():
+                self.step(0)
+                self.pages.widget(0).ensureWidgetVisible(self.ecw_license)
+                raise ValueError("مجوز استفاده از درایور ECW را تأیید کنید.")
+            args["ecw_confirmed"] = True
         args["ids" if self.entries[0][0] == "id" else "paths"] = [entry[1] for entry in self.entries]
         if self.raw:
             if not self.dem or not self.heights.isChecked():
@@ -485,7 +595,7 @@ class Orthophoto(QDialog):
                 args["rpc_json"] = self.rpc.toPlainText().strip()
                 if not args["rpc_json"]:
                     self.step(0)
-                    raise ValueError("ضرایب JSON را وارد کنید یا گزینهٔ ورود دستی را بردارید.")
+                    raise ValueError("ضرایب RPC00B را وارد یا گزینهٔ ورود دستی را غیرفعال کنید.")
         elif not self.confirm.isChecked():
             self.step(0)
             raise ValueError("باید از تصحیح ارتفاعی قبلی تصویرها اطمینان داشته باشید.")
@@ -568,7 +678,7 @@ class Orthophoto(QDialog):
         if status["phase"] == "done":
             if task == "preview":
                 self.preview_job = self.job
-                self.notify("پوشش پیش‌نمایش تقریبی است. برای ساخت محصول، تولید GeoTIFF را بزنید.")
+                self.notify(f"پوشش پیش‌نمایش تقریبی است. برای ساخت محصول، «{self.generate.text()}» را بزنید.")
             else:
                 self.product_job = self.job
                 self.step(2)
@@ -585,6 +695,10 @@ class Orthophoto(QDialog):
         self.stats[2].setText(str(result["epsg"]))
         accuracy = result.get("accuracy")
         details = []
+        extra = result.get("extra")
+        if extra:
+            quality = "بدون افت" if extra["lossless"] else "با افت کیفیت"
+            details.append(f"فایل اصلی ortho.tif   ·   فایل دوم {extra['file']}   ·   {quality}")
         if len(result["inputs"]) > 1:
             details.append(fa(f"هم‌پوشانی معتبر   ·   {result['overlap']:.2f}٪ از کل شبکه"))
         details.extend(result["warnings"])

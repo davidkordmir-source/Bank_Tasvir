@@ -12,7 +12,7 @@ from rasterio.errors import RasterioError
 
 from . import analysis, catalog, coverage as cv
 from .compare import common_view, dimensions
-from .safety import open_tiff, regular_file
+from .safety import open_raster, regular_file
 from .geo import FILE_CHANGED, display_bands
 
 PAGE = 24
@@ -104,7 +104,7 @@ def read(row, lon, lat, budget, rgb=False, require_mask=False):
     try:
         path = regular_file(row["path"], allow_share=True)
         verify()
-        with open_tiff(path, sidecars=True) as ds:
+        with open_raster(path, sidecars=True) as ds:
             if not ds.crs or ds.transform.is_identity or not ds.transform.determinant:
                 raise ValueError(NO_POSITION)
             bands = display_bands(ds)

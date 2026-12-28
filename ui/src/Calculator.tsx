@@ -200,7 +200,7 @@ export function Calculator({photos,board,pageItems,picked,revision,active,collec
       <button className="plain" type="button" disabled={!current||!formula.trim()} onClick={()=>apply({formula:formula.trim()})}>مرکز</button>
     </form>
     <div className="wb-stage">
-      {!current?<div className="wb-empty"><p>یک فایل TIFF از آرشیو یا میز کار انتخاب کنید.</p>
+      {!current?<div className="wb-empty"><p>یک تصویر قابل خواندن از آرشیو یا میز کار انتخاب کنید.</p>
         <button className="secondary" onClick={sources}><FolderOpen size={16}/>پوشه‌ها</button></div>
       :loading?<span className="wb-loading" role="status">در حال نمونه‌برداری…</span>
       :error?<p role="alert" className="wb-error">{error}</p>

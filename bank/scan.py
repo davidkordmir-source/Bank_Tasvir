@@ -16,7 +16,7 @@ import rasterio
 from . import districts, facets, batch, recovery
 from .catalog import connection, save_images, sources
 from .geo import OPTIONS, image_metadata
-from .safety import TIFF_EXTENSIONS as EXTENSIONS, directory as check_directory, local_path, regular_file
+from .safety import IMAGE_EXTENSIONS as EXTENSIONS, directory as check_directory, local_path, regular_file
 
 BATCH = 128
 INTERVAL = 2.0
@@ -76,6 +76,8 @@ class Inventory:
 
 def inventory(root, stop, detail=False):
     """A broken share is not an empty folder. Never infer removals from partial reads."""
+    from .wavelet import formats
+    allowed = EXTENSIONS if formats()["ecw"] else EXTENSIONS - {".ecw"}
     pending = [root]
     files = Inventory()
     warning = ""
@@ -93,7 +95,7 @@ def inventory(root, stop, detail=False):
                             continue
                         if entry.is_dir(follow_symlinks=False):
                             pending.append(entry.path)
-                        elif os.path.splitext(entry.name)[1].lower() in EXTENSIONS:
+                        elif os.path.splitext(entry.name)[1].lower() in allowed:
                             # Windows directory listings omit file IDs. Verify them
                             # on occasional deeper passes, not on every SMB listing.
                             info = (os.stat(entry.path, follow_symlinks=False)

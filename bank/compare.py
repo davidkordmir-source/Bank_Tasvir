@@ -14,7 +14,7 @@ from rasterio.windows import Window
 from shapely.affinity import translate
 
 from .analysis import footprint
-from .safety import open_tiff, regular_file
+from .safety import open_raster, regular_file
 from .geo import FILE_CHANGED, read_pixels
 
 SOURCE_LIMIT = 1536
@@ -77,7 +77,7 @@ def preview(row, bounds, width, height):
     stat = path.stat()
     if stat.st_mtime_ns != row["mtime"] or stat.st_size != row["size"]:
         raise ValueError(FILE_CHANGED)
-    with open_tiff(path) as ds:
+    with open_raster(path) as ds:
         if not ds.crs or ds.transform.is_identity or not ds.transform.determinant:
             raise ValueError("مرجع مکانی معتبر در فایل موجود نیست.")
         window = source_window(ds, bounds)
