@@ -1,3 +1,4 @@
+import {reducedMotion} from './dream';
 import type {ArchiveAction} from './Archive';
 import {version} from '../../package.json';
 import {ReactNode, useEffect, useRef, useState} from 'react';
@@ -148,13 +149,37 @@ export function Favorite({photo, toggle}: {photo: Photo; toggle: (p: Photo) => v
   </button>;
 }
 
-export function DetailDialog({photo, offline, windows, toggle, archive, locate, close}: {
+export function DetailDialog({photo, offline, windows, toggle, archive, locate, close, origin}: {
+  origin?:DOMRect;
   offline: boolean; archive: ArchiveAction;
   photo: Photo; windows: boolean; toggle: (p: Photo) => void; locate: () => void; close: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
   const demo = photo.sample !== null;
+  const preview=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    // Trace only the frame. Never rasterise, recolour or animate the source pixels.
+    if (!origin || reducedMotion() || !Element.prototype.animate) return;
+    const frame=document.createElement('span');
+    frame.setAttribute('aria-hidden','true');
+    frame.className='dream-transition';
+    const end=()=>frame.remove();
+    const id=requestAnimationFrame(()=>{
+      if (!preview.current || reducedMotion()) return;
+      const target=preview.current.getBoundingClientRect();
+      preview.current.closest('dialog')?.append(frame);
+      Object.assign(frame.style,{left:target.x+'px',top:target.y+'px',width:target.width+'px',height:target.height+'px'});
+      const move='translate('+(origin.x-target.x)+'px,'+(origin.y-target.y)+'px) scale('+
+        (origin.width/target.width)+','+(origin.height/target.height)+')';
+      const animation=frame.animate([{transform:move,opacity:1},{transform:'none',opacity:0}],
+        {duration:185,easing:'cubic-bezier(.15,.7,.25,1)'});
+      animation.onfinish=end;
+    });
+    function motion(){if(reducedMotion()) end();}
+    window.addEventListener('atlas:motion',motion);
+    return ()=>{window.removeEventListener('atlas:motion',motion);cancelAnimationFrame(id);end();};
+  },[origin]);
   async function action(name: 'copy'|'reveal') {
     try {
       setError('');
@@ -167,7 +192,7 @@ export function DetailDialog({photo, offline, windows, toggle, archive, locate, 
   }
   return <Dialog title={photo.name} wide close={close}>
     <div className="details">
-      <div className="large-preview"><Preview offline={offline} photo={photo} large/><Favorite photo={photo} toggle={toggle}/></div>
+      <div ref={preview} className="large-preview"><Preview offline={offline} photo={photo} large/><Favorite photo={photo} toggle={toggle}/></div>
       <div className="metadata">
         <h3><MapPin size={19}/>{photo.mappable && [photo.country, photo.region].filter(Boolean).join('، ') || 'بدون موقعیت ثبت‌شده'}</h3>
         <dl>
@@ -210,9 +235,12 @@ export function DetailDialog({photo, offline, windows, toggle, archive, locate, 
   </Dialog>;
 }
 
-export function Help({close}: {close: () => void}) {
+export function Help({close,keys}: {close: () => void;keys:Record<string,string>}) {
   return <Dialog title="راهنمای بانک تصویر" close={close}>
     <p>نسخهٔ برنامه <bdi dir="ltr">v{version}</bdi></p>
+    <h3>فضای کار Atlas Dream</h3>
+    <p>با «فرمان سریع» {keys.palette&&<kbd dir="ltr">{keys.palette}</kbd>} ابزار را پیدا کنید. کلیدهای بالا و پایین برای گزینش، Enter برای اجرا و Esc برای بازگشت هستند. در «ظاهر و حرکت» می‌توانید تم، کاهش حرکت، حالت کم‌مصرف و میان‌برها را تنظیم کنید.</p>
+    <p>با «نقشه» و «آرشیو» نمای کار را عوض کنید. «بازگشت» هر دو را کنار هم نشان می‌دهد. «حالت تمرکز» قاب‌های اضافه را تا بازگشت کنار می‌گذارد. برای کارت‌های بزرگ‌تر آیکون «گالری سینمایی» را کنار نمای شبکه‌ای بزنید.</p>
     <h3>افزودن آرشیو</h3>
     <p>از «افزودن پوشه» برای معرفی مسیر محلی یا اشتراکی استفاده کنید. هنگام شروع برنامه و در حین کار، افزودن، حذف و تغییر نام فایل‌ها خودکار در آرشیو منعکس می‌شود. اگر اتصال قطع شود، فهرست قبلی حفظ و اتصال دوباره بررسی می‌شود. آرشیو نمونه مستقل است.</p>
     <h3>مدیریت تصاویر و پوشه‌ها</h3>
@@ -229,7 +257,7 @@ export function Help({close}: {close: () => void}) {
     <p>برای تصحیح تصویر ماهواره‌ای، مدل RPC00B همان تصویر و ارتفاع بیضوی WGS84 برحسب متر در GeoTIFF تک‌باند لازم است. فقط تصاویر از قبل ارتوتصحیح‌شده را در حالت «ارتوفوتوی آماده» وارد کنید. مختصات به‌تنهایی نشانهٔ تصحیح نیست.</p>
     <p>پس از پیش‌نمایش، محصول اصلی GeoTIFF در پوشهٔ تازه ذخیره می‌شود. اگر قالب خروجی دیگری هم انتخاب کرده‌اید، نسخهٔ همراه در همان پوشه قرار می‌گیرد. مجوز خواندن ECW لزوماً شامل تولید ECW نیست.</p>
     <h3>رفتن به مختصات</h3>
-    <p>روی «مختصات» در نقشه بزنید یا از <kbd dir="ltr">Alt+J</kbd> استفاده کنید. ورودی را با جهت‌ها یا ترتیب مشخص وارد کنید، تبدیل را بررسی کنید و «نمایش روی نقشه» را بزنید. با ضربدر کنار مختصات، نشان موقت پاک می‌شود.</p>
+    <p>روی «مختصات» در نقشه بزنید{keys.goto&&<> یا از <kbd dir="ltr">{keys.goto}</kbd> استفاده کنید</>}. ورودی را با جهت‌ها یا ترتیب مشخص وارد کنید، تبدیل را بررسی کنید و «نمایش روی نقشه» را بزنید. با ضربدر کنار مختصات، نشان موقت پاک می‌شود.</p>
     <h3>جست‌وجوی جغرافیایی</h3>
     <p>کشور و منطقه با نقطهٔ مرکزی و مرزهای تقریبی Natural Earth تعیین می‌شوند. با ابزار کادر روی نقشه یا ورود چندضلعی GeoJSON با مختصات WGS84، تصاویر را به ترتیب پوشش، وضوح و تازگی ببینید. «نقشهٔ کمبود آرشیو» از مرز هندسی تصاویر استفاده می‌کند.</p>
     <p>پس از انتخاب محدوده، روی کارت تصویر «سنجش پوشش واقعی» را بزنید. سهم پیکسل‌های معتبر از کل محدوده با نمونه‌گیری از فایل برآورد می‌شود. بخش‌های بیرون تصویر سهم معتبر ندارند. در «روش و محدودیت سنجش» معیارهای اعتبار را ببینید. این سنجش قابل لغو است و ترتیب نتایج را تغییر نمی‌دهد.</p>

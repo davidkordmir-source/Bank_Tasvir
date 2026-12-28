@@ -1,0 +1,473 @@
+{
+  "version": 1,
+  "themes": {
+    "graphite": {
+      "title": "شب قطبی",
+      "caption": "شیشهٔ دودی و نور سرد",
+      "surface": "#070F1D",
+      "panel": "#101F32",
+      "card": "#152942",
+      "ink": "#F2F7FF",
+      "muted": "#AFC8DF",
+      "line": "#324C67",
+      "accent": "#55F0D8",
+      "on_accent": "#052B32",
+      "selected": "#113F47",
+      "hover": "#213F59",
+      "blue": "#7BBCFF",
+      "glass": "rgba(8,21,38,0.90)",
+      "edge": "#395570",
+      "gradient": "#122D4B",
+      "radius": 16,
+      "inset": 4,
+      "ratio": 1.88,
+      "shelf": 148,
+      "weight": 650
+    },
+    "ocean": {
+      "title": "آبی اقیانوسی",
+      "caption": "قاب‌های نرم و عمق آبی",
+      "surface": "#04243D",
+      "panel": "#083858",
+      "card": "#0A4565",
+      "ink": "#F2FDFF",
+      "muted": "#B4DFEF",
+      "line": "#306581",
+      "accent": "#79F4F4",
+      "on_accent": "#003348",
+      "selected": "#085974",
+      "hover": "#165678",
+      "blue": "#AED8FF",
+      "glass": "rgba(4,45,73,0.91)",
+      "edge": "#4383A1",
+      "gradient": "#105C77",
+      "radius": 23,
+      "inset": 8,
+      "ratio": 1.62,
+      "shelf": 162,
+      "weight": 700
+    },
+    "ice": {
+      "title": "مروارید روشن",
+      "caption": "زمینهٔ صدفی و قاب‌های چاپی",
+      "surface": "#F4F5F1",
+      "panel": "#FEFEFC",
+      "card": "#F0F4F5",
+      "ink": "#142D42",
+      "muted": "#455F72",
+      "line": "#C6D4DA",
+      "accent": "#006863",
+      "on_accent": "#FFFFFF",
+      "selected": "#D8EDE9",
+      "hover": "#E3EEF2",
+      "blue": "#245DAB",
+      "glass": "rgba(252,253,251,0.95)",
+      "edge": "#B8CED7",
+      "gradient": "#E6F3F4",
+      "radius": 7,
+      "inset": 10,
+      "ratio": 1.5,
+      "shelf": 166,
+      "weight": 620
+    }
+  },
+  "icons": {
+    "Atlas": "M3 9 12 3 21 9 12 15 3 9Z M3 13 12 19 21 13 M3 17 12 23 21 17 M8 9 11 7 15.5 10",
+    "AtlasMap": "M3 6 9 3 15 6 21 3V18L15 21 9 18 3 21Z M9 3V18 M15 6V21 M3 12 6 10 12 13 18 10 21 11",
+    "AtlasArchive": "M3 7 6 3H18L21 7V20H3Z M3 7H21 M3 13H21 M10 10H14 M10 16H14",
+    "AtlasGallery": "M5 5H19V19H5Z M1.5 8V16 M22.5 8V16 M5 15 10 10 14 14 16 12 19 15 M14.5 8H15",
+    "AtlasProjects": "M3 6V19Q3 21 5 21H19Q21 21 21 19V9Q21 7 19 7H12L9 4H5Q3 4 3 6Z M3 10H21 M7 14H11V17H7Z M14 14H17 M14 17H16",
+    "AtlasHistory": "M3 12A9 9 0 1 1 6 19 M3 5V12H10 M12 7V12L16 14 M3 16H6",
+    "AtlasCommand": "M3 5Q3 3 5 3H19Q21 3 21 5V19Q21 21 19 21H5Q3 21 3 19Z M7 8 11 12 7 16 M13 16H17 M16 6V10 M14 8H18",
+    "AtlasFocus": "M3 9V4H8 M16 4H21V9 M3 15V20H8 M16 20H21V15 M7 9H17V15H7Z",
+    "AtlasBack": "M4 12H20 M14 6 20 12 14 18 M4 7V17",
+    "AtlasStyle": "M12 3A9 9 0 1 0 21 12 M12 3V12H21 M16 4V8 M14 6H18 M20 8V10 M19 9H21 M6 13Q7 17 11 18",
+    "AtlasKeys": "M3 5H21V19H3Z M6 9H7 M10 9H11 M14 9H15 M18 9H18.5 M6 12H7 M10 12H11 M14 12H15 M18 12H18.5 M8 15H16",
+    "AtlasWorkbench": "M3 4H21V20H3Z M9 4V20 M9 10H21 M13 14H17 M13 17H16",
+    "AtlasMotion": "M3 6H9 M2 12H6 M4 18H9 M10 8V16L17 12Z M13 3A9 9 0 0 1 13 21",
+    "AtlasEnergy": "M20 4Q5 3 4 13A6 6 0 0 0 11 20Q21 18 20 4Z M3 21 15 9 M10 14V10 M10 14H15",
+    "AtlasFind": "M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10 M15 15 21 21 M8 8H12 M8 11H10",
+    "AtlasOpen": "M3 10V6H9L12 9H20V11 M3 20 6 12H22L19 20Z M3 20V10",
+    "AtlasAdd": "M3 5H10L13 8H21V20H3Z M9 14H15 M12 11V17",
+    "AtlasSlide": "M3 5H21V19H3Z M15 5V19 M18 10V14 M7 9H11 M7 13H10",
+    "AtlasZoom": "M15 10A6 6 0 1 1 3 10A6 6 0 1 1 15 10 M14 14 21 21 M6 10H12 M9 7V13",
+    "AtlasHelp": "M20 12A8 8 0 1 1 4 12A8 8 0 1 1 20 12 M9 9Q9 7 12 7Q15 7 15 9Q15 11 12 12V13 M12 16V16.5",
+    "AtlasGlobe": "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12 M12 3Q4 12 12 21Q20 12 12 3 M3 12H21"
+  },
+  "commands": [
+    {
+      "id": "palette",
+      "title": "فرمان سریع",
+      "icon": "AtlasCommand",
+      "native": "Ctrl+K",
+      "web": "Ctrl+K",
+      "words": "جستجو ابزارها فرمان‌ها"
+    },
+    {
+      "id": "map",
+      "title": "نمای نقشه",
+      "icon": "AtlasMap",
+      "native": "Alt+0",
+      "web": "Alt+M",
+      "words": "نقشه تمام صفحه بازگشت"
+    },
+    {
+      "id": "archive",
+      "title": "آرشیو تصاویر",
+      "icon": "AtlasArchive",
+      "native": "Alt+1",
+      "web": "Alt+A",
+      "words": "کتابخانه فهرست پرونده"
+    },
+    {
+      "id": "projects",
+      "title": "مدیر پروژه‌ها",
+      "icon": "AtlasProjects",
+      "native": "Ctrl+Shift+P",
+      "web": "Alt+P",
+      "words": "پروژه پرونده انتخاب"
+    },
+    {
+      "id": "history",
+      "title": "شناسنامه پردازش تصاویر",
+      "icon": "AtlasHistory",
+      "native": "Ctrl+Shift+H",
+      "web": "Alt+H",
+      "words": "تاریخچه سابقه خروجی"
+    },
+    {
+      "id": "gallery",
+      "title": "گالری تصاویر",
+      "icon": "AtlasGallery",
+      "native": "Ctrl+G",
+      "web": "Alt+G",
+      "words": "فیلم عکس‌ها کارت‌ها"
+    },
+    {
+      "id": "focus",
+      "title": "حالت تمرکز",
+      "icon": "AtlasFocus",
+      "native": "Ctrl+Shift+F",
+      "web": "Ctrl+Shift+F",
+      "words": "تمام صفحه بازگشت خلوت"
+    },
+    {
+      "id": "appearance",
+      "title": "ظاهر و حرکت",
+      "icon": "AtlasStyle",
+      "native": "Ctrl+T",
+      "web": "Alt+T",
+      "words": "تم پوسته کنتراست شب قطبی مروارید روشن آبی اقیانوسی"
+    },
+    {
+      "id": "keys",
+      "title": "ویرایش میان‌برها",
+      "icon": "AtlasKeys",
+      "native": "Ctrl+Alt+K",
+      "web": "Alt+K",
+      "words": "کلید صفحه کلید بازنشانی تنظیمات"
+    },
+    {
+      "id": "search",
+      "title": "جست‌وجوی آرشیو",
+      "icon": "AtlasFind",
+      "native": "Ctrl+F",
+      "web": "/",
+      "words": "جستجو پیدا کردن"
+    },
+    {
+      "id": "back",
+      "title": "بازگشت به نمای مشترک",
+      "icon": "AtlasBack",
+      "native": null,
+      "web": "Alt+0",
+      "words": "نقشه آرشیو"
+    },
+    {
+      "id": "panel",
+      "title": "نمایش یا بستن کتابخانه",
+      "icon": "AtlasSlide",
+      "native": "Ctrl+B",
+      "web": "Alt+B",
+      "words": "پنل کناری"
+    },
+    {
+      "id": "add",
+      "title": "افزودن پوشه",
+      "icon": "AtlasAdd",
+      "native": "Ctrl+Shift+O",
+      "web": "Alt+O",
+      "words": "اتصال آرشیو"
+    },
+    {
+      "id": "studio",
+      "title": "استودیوی آرشیو",
+      "icon": "AtlasGallery",
+      "native": "Ctrl+Shift+G",
+      "web": "Alt+S",
+      "words": "میز کار مجموعه هوشمند"
+    },
+    {
+      "id": "workbench",
+      "title": "کارگاه پردازش",
+      "icon": "AtlasWorkbench",
+      "native": "Ctrl+Shift+W",
+      "web": "Alt+W",
+      "words": "ماشین حساب صف پشتیبان"
+    },
+    {
+      "id": "goto",
+      "title": "رفتن به مختصات",
+      "icon": "AtlasMap",
+      "native": "Ctrl+Shift+J",
+      "web": "Alt+J",
+      "words": "نشان موقت"
+    },
+    {
+      "id": "help",
+      "title": "راهنمای برنامه",
+      "icon": "AtlasHelp",
+      "native": "F1",
+      "web": "F1",
+      "words": "آموزش"
+    },
+    {
+      "id": "globe",
+      "title": "کرهٔ سه‌بعدی",
+      "icon": "AtlasGlobe",
+      "native": "",
+      "web": "",
+      "words": "جهان"
+    },
+    {
+      "id": "motion",
+      "title": "کاهش حرکت",
+      "icon": "AtlasMotion",
+      "native": "",
+      "web": "",
+      "words": "انیمیشن پویانمایی"
+    },
+    {
+      "id": "performance",
+      "title": "حالت کم‌مصرف",
+      "icon": "AtlasEnergy",
+      "native": "",
+      "web": "",
+      "words": "عملکرد سبک سرعت افکت"
+    },
+    {
+      "id": "filter",
+      "title": "فیلتر تصاویر",
+      "icon": "AtlasFind",
+      "native": null,
+      "web": "Alt+I",
+      "words": "محدودیت‌ها"
+    },
+    {
+      "id": "open",
+      "title": "باز کردن فایل",
+      "icon": "AtlasOpen",
+      "native": "Ctrl+O",
+      "web": null,
+      "words": "نمایش تصویر"
+    },
+    {
+      "id": "region",
+      "title": "مدیریت محدوده",
+      "icon": "AtlasMap",
+      "native": "Ctrl+S",
+      "web": null,
+      "words": "ذخیره"
+    },
+    {
+      "id": "basemap",
+      "title": "نقشهٔ پایه",
+      "icon": "AtlasMap",
+      "native": "Ctrl+M",
+      "web": null,
+      "words": "نقشه آفلاین"
+    },
+    {
+      "id": "world",
+      "title": "نمای جهان",
+      "icon": "AtlasGlobe",
+      "native": "Ctrl+0",
+      "web": null,
+      "words": "کره نقشه بازگشت"
+    },
+    {
+      "id": "fit",
+      "title": "نمای کامل نقشهٔ پایه",
+      "icon": "AtlasFocus",
+      "native": "Ctrl+9",
+      "web": null,
+      "words": "گستره نقشه محلی"
+    },
+    {
+      "id": "zoomIn",
+      "title": "بزرگ‌نمایی",
+      "icon": "AtlasZoom",
+      "native": "Ctrl++",
+      "web": null,
+      "words": "زوم نزدیک"
+    },
+    {
+      "id": "zoomOut",
+      "title": "کوچک‌نمایی",
+      "icon": "AtlasZoom",
+      "native": "Ctrl+-",
+      "web": null,
+      "words": "زوم دور"
+    },
+    {
+      "id": "sources",
+      "title": "مدیریت پوشه‌ها",
+      "icon": "AtlasProjects",
+      "native": "Ctrl+Shift+M",
+      "web": null,
+      "words": "اتصال"
+    },
+    {
+      "id": "ortho",
+      "title": "ارتوفوتو",
+      "icon": "AtlasGallery",
+      "native": "Ctrl+Shift+U",
+      "web": null,
+      "words": "کارگاه موزاییک"
+    },
+    {
+      "id": "resolution",
+      "title": "افزایش وضوح",
+      "icon": "AtlasZoom",
+      "native": "Ctrl+Shift+R",
+      "web": null,
+      "words": "کارگاه وضوح"
+    },
+    {
+      "id": "compare",
+      "title": "قبل و بعد",
+      "icon": "AtlasSlide",
+      "native": "Ctrl+Return",
+      "web": null,
+      "words": "مقایسه"
+    },
+    {
+      "id": "fullscreen",
+      "title": "تمام‌صفحه",
+      "icon": "AtlasFocus",
+      "native": "F11",
+      "web": null,
+      "words": "نمای بزرگ پنجره"
+    },
+    {
+      "id": "image",
+      "title": "تصویر روی نقشه",
+      "icon": "AtlasMap",
+      "native": "Ctrl+I",
+      "web": null,
+      "words": "عکس انتخاب نمایش"
+    },
+    {
+      "id": "layers",
+      "title": "نقشه و لایه‌ها",
+      "icon": "Atlas",
+      "native": "Alt+2",
+      "web": null,
+      "words": "پنل لایه"
+    },
+    {
+      "id": "analysis",
+      "title": "پنل تحلیل",
+      "icon": "AtlasWorkbench",
+      "native": "Alt+3",
+      "web": null,
+      "words": "ابزارهای پنل"
+    },
+    {
+      "id": "pair",
+      "title": "انتخاب برای مقایسه",
+      "icon": "AtlasSlide",
+      "native": "Ctrl+Space",
+      "web": null,
+      "words": "جفت تصویر"
+    },
+    {
+      "id": "favorite",
+      "title": "علاقه‌مندی",
+      "icon": "AtlasGallery",
+      "native": "Ctrl+D",
+      "web": null,
+      "words": "ستاره"
+    },
+    {
+      "id": "native",
+      "title": "نمای اصلی تصویر",
+      "icon": "AtlasZoom",
+      "native": "Ctrl+1",
+      "web": null,
+      "words": "۱:۱"
+    },
+    {
+      "id": "properties",
+      "title": "مشخصات تصویر",
+      "icon": "AtlasFind",
+      "native": "Alt+Return",
+      "web": null,
+      "words": "اطلاعات پرونده"
+    },
+    {
+      "id": "cartography",
+      "title": "کارتوگرافی",
+      "icon": "Atlas",
+      "native": "",
+      "web": null,
+      "words": "نقشه‌نگاری لایه‌ها"
+    }
+  ],
+  "reserved": [
+    "Ctrl+C",
+    "Ctrl+X",
+    "Ctrl+V",
+    "Ctrl+A",
+    "Ctrl+Z",
+    "Ctrl+Y",
+    "Ctrl+Shift+Z",
+    "Ctrl+Alt+Delete",
+    "Alt+F4",
+    "Alt+Tab",
+    "Ctrl+=",
+    "Ctrl+Insert",
+    "Ctrl+W",
+    "Ctrl+Q",
+    "Ctrl+N",
+    "Ctrl+L",
+    "Ctrl+R",
+    "Ctrl+P",
+    "Ctrl+Shift+N",
+    "Ctrl+Shift+T",
+    "Ctrl+Shift+I",
+    "Alt+F",
+    "Alt+D",
+    "Ctrl+Tab",
+    "F5",
+    "F12"
+  ],
+  "webReserved": [
+    "Ctrl+O",
+    "Ctrl+F",
+    "Ctrl+S",
+    "Ctrl+G",
+    "Ctrl+B",
+    "Ctrl+U",
+    "Ctrl+H",
+    "Ctrl+J",
+    "Ctrl+T",
+    "Ctrl+D",
+    "Ctrl+Shift+B",
+    "Ctrl+Shift+O",
+    "Ctrl+Shift+R",
+    "Ctrl+Shift+W",
+    "Ctrl+Shift+J",
+    "F11"
+  ]
+}

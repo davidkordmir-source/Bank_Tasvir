@@ -326,8 +326,9 @@ class ContactSheet(QAbstractScrollArea):
         item, t, active = self.item(i), self.theme, self.current == i
         p.setPen(QPen(QColor(t.accent), 2) if active else Qt.NoPen)
         p.setBrush(QColor(t.selected if active else t.hover if self.hover == i else t.card))
-        p.drawRoundedRect(card, 12, 12)
-        frame = card.adjusted(4, 4, -4, -31 if self.strip else -56)
+        p.drawRoundedRect(card, t.radius, t.radius)
+        pad = min(6, t.inset) if self.strip else t.inset
+        frame = card.adjusted(pad, pad, -pad, -31 if self.strip else -56)
         pic = self.thumbs.get(key(item)) if item else None
         if pic is None or isinstance(pic, str):
             p.setPen(Qt.NoPen)

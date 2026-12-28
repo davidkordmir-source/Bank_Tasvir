@@ -431,7 +431,8 @@ class Map(QWidget):
             distance = (180 if e.modifiers() & Qt.ShiftModifier else 72) / self.scale
             self.center = self.center[0] + distance * x, self.center[1] + distance * y
             self.refresh()
-        elif e.key() in (Qt.Key_Plus, Qt.Key_Equal, Qt.Key_Minus):
+        elif (e.key() in (Qt.Key_Plus, Qt.Key_Equal, Qt.Key_Minus)
+              and not e.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)):
             self.zoom_at(1 / 1.5 if e.key() == Qt.Key_Minus else 1.5)
         elif e.key() == Qt.Key_Home:
             self.world_view()

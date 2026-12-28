@@ -131,6 +131,7 @@ class Window(RegionControls, Workspace, QMainWindow):
         dialog.show()
         dialog.raise_()
         dialog.activateWindow()
+        self.reveal(dialog)
 
     def open_workbench(self):
         from .native_workbench import Workbench
@@ -182,22 +183,24 @@ class Window(RegionControls, Workspace, QMainWindow):
         show_cartography(self)
 
     def help(self):
-        QMessageBox.information(
-            self,
-            "راهنما",
-            "Ctrl+S ذخیره یا مدیریت محدوده • پس از رسم کادر، انتخاب شیپ یا GeoJSON\n"
-            "Ctrl+T ظاهر  •  Ctrl+I تصویر روی نقشه  •  F11 تمام‌صفحه  •  Esc بستن پنل یا توقف\n"
-            "Ctrl+Shift+P مدیر پروژه‌ها  •  Ctrl+Shift+H شناسنامهٔ پردازش تصاویر\n"
-            "Ctrl+Shift+G استودیوی آرشیو، خط زمان، بازبینی، میز کار و سلامت پوشه‌ها\n"
-            "Ctrl+Shift+R افزایش وضوح تک‌تصویری، چندتصویری و علمی\n"
-            "Ctrl+Shift+U تولید ارتوفوتو، موزاییک و کنترل کیفیت\n"
-            "Ctrl+Shift+W کارگاه پردازش  •  Ctrl+Shift+J رفتن به مختصات و تبدیل محلی\n"
-            "Ctrl+B پنل  •  Ctrl+G گالری  •  Ctrl+F جست‌وجو  •  Alt+1/2/3 آرشیو، لایه‌ها، تحلیل\n"
-            "Ctrl+M نقشهٔ پایه  •  Ctrl+0 جهان  •  Ctrl+9 نمای کامل نقشهٔ پایه  •  کلیدهای + و − برای زوم\n"
-            "با چرخ ماوس زیر نشانگر زوم کنید. برای حرکت از کشیدن نقشه یا کلیدهای جهت روی نقشه استفاده کنید.\n"
-            "Ctrl+O باز کردن  •  Ctrl+Shift+O افزودن پوشه  •  Ctrl+D علاقه  •  Alt+Enter مشخصات\n"
+        from .native_dream import COMMANDS
+        def display(*names):
+            entries = []
+            for name in names:
+                value = self.commands.keys[name]
+                suffix = ("  \u2066" + value + "\u2069") if value else ""
+                entries.append(COMMANDS[name]["title"] + suffix)
+            return "   •   ".join(entries)
+        text = "\n".join(display(*names) for names in (
+            ("palette", "appearance", "keys"), ("map","archive","gallery"), ("focus","fullscreen"),
+            ("projects","history"), ("studio","workbench"), ("add","open","search"),
+            ("image","native","compare"), ("region","layers","goto"), ("basemap","world","fit"),
+        ))
+        QMessageBox.information(self, "راهنمای بانک تصویر • Atlas Dream", text + "\n\n"
+            "در «فرمان سریع» نام ابزار را بنویسید. کلیدهای جهت برای انتخاب، Enter برای اجرا و Esc برای بازگشت یا توقف هستند.\n"
+            "تم، کاهش حرکت و حالت کم‌مصرف از «ظاهر و حرکت» تغییر می‌کنند. میان‌برهای این پنجره هم در همان بخش قابل ویرایش‌اند.\n"
+            "برای حرکت، نقشه را بکشید و برای زوم زیر نشانگر از چرخ ماوس استفاده کنید.\n"
             "پوشهٔ محلی یا اشتراکی را یک بار اضافه کنید. تغییر فایل‌ها در آن و زیرپوشه‌ها خودکار در آرشیو دیده می‌شود.\n"
-            "Ctrl+Space انتخاب مقایسه  •  Ctrl+Enter مقایسه  •  Ctrl+1 نمای اصلی  •  Esc توقف\n"
             "روی تصویر دوبار کلیک کنید و در نمایشگر «۱:۱ واقعی» را بزنید. کلیک روی تصویر مقدار خام پیکسل را نشان می‌دهد.\n"
             "نتیجهٔ جست‌وجوی محدوده به ترتیب پوشش هندسی، وضوح و تاریخ است. نقاط نقشه مرکز تصاویر آرشیو با فیلتر متن و دسته‌اند.\n"
             "راست‌کلیک روی تصویر برای نمایش در پوشه، گزارش بررسی، پنهان‌کردن و حذف • بازگردانی در فیلتر پنهان‌شده‌ها\n"
@@ -484,6 +487,12 @@ class Window(RegionControls, Workspace, QMainWindow):
 
     def photo(self, row, one_to_one=False):
         dialog = Photo(self, row, one_to_one)
+        if (row.get("id") and self.gallery.isVisible() and self.gallery.currentItem()
+                and self.items[self.gallery.currentRow()]["id"]==row["id"]):
+            frame = self.gallery.visualItemRect(self.gallery.currentItem())
+            if self.gallery.viewport().rect().intersects(frame):
+                frame.moveTopLeft(self.gallery.viewport().mapToGlobal(frame.topLeft()))
+                dialog.source_frame = frame
         dialog.exec()
         dialog.deleteLater()
 
@@ -823,7 +832,7 @@ class Window(RegionControls, Workspace, QMainWindow):
             self.resolution_dialog.close()
         if self.ortho_dialog:
             self.ortho_dialog.close()
-        self.settings.setValue("sidebar", not self.panel.isHidden())
+        self.settings.setValue("sidebar", self.focus_sidebar if self.focusing else not self.panel.isHidden())
         self.settings.setValue("gallery", self.film.isChecked())
         self.settings.sync()
         self.search_delay.stop()

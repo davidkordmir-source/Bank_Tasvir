@@ -32,8 +32,11 @@ def brand():
 def reduced(directory):
     from .safety import local_output
     settings = QSettings(str(local_output(directory / "workspace.ini")),QSettings.IniFormat)
-    if settings.value("reducedMotion",False,type=bool):
-        return True
+    return (settings.value("reducedMotion",False,type=bool) or
+            settings.value("atlas/economy",False,type=bool) or system_reduced())
+
+
+def system_reduced():
     if sys.platform == "win32":
         import ctypes
         enabled = ctypes.c_int(1)

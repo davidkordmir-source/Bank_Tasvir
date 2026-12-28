@@ -71,6 +71,32 @@ class LocalBoundary(unittest.TestCase):
         self.assertEqual(h["Cache-Control"],"no-store")
         self.assertEqual(json.loads(reply)["phase"],"idle")
 
+    def test_appearance_requires_local_bounded_json(self):
+        path = "/api/appearance"
+        get = json.dumps({"action":"get"})
+        headers = {"X-Bank-Tasvir":"1","Content-Type":"application/json"}
+        self.assertNotEqual(self.request(path)[0], 200)
+        self.assertEqual(self.request(path, get)[0], 403)
+        self.assertEqual(self.request(path, get, Origin="https://external.invalid", **headers)[0], 403)
+        self.assertEqual(self.request(path, " "*4097, **headers)[0], 403)
+        self.assertEqual(self.request(path, "[]", **headers)[0], 400)
+        code, h, raw = self.request(path, get, **headers)
+        self.assertEqual(code, 200)
+        self.assertEqual(h["Cache-Control"], "no-store")
+        self.assertNotIn("Access-Control-Allow-Origin", h)
+        clean = json.loads(raw)
+        self.assertEqual(set(clean), {"version","theme","reduced","economy","keys"})
+        self.assertNotIn(str(self.server.database),raw.decode())
+        def save(**changes):
+            return self.request(path, json.dumps(dict(action="save",value={**clean,**changes})), **headers)
+        self.assertEqual(save(theme="ocean",keys={"projects":"Alt+Y"})[0],200)
+        for changes in ({"theme":"https://external.invalid/style"}, {"keys":{"projects":"Alt+M"}},
+                        {"keys":{"projects":"&external"}}, {"path":"/tmp/test"}):
+            self.assertEqual(save(**changes)[0],400)
+        result = json.loads(self.request(path, get, **headers)[2])
+        self.assertEqual(result["theme"], "ocean")
+        self.assertEqual(result["keys"], {"projects":"Alt+Y"})
+
     def test_local_coordinate_entry(self):
         headers = {"X-Bank-Tasvir":"1","Content-Type":"application/json",
                    "Origin":f"http://127.0.0.1:{self.server.server_port}"}

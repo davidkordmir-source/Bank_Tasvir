@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QListWidget, QListWidgetItem, QStyle, QStyledItemD
 
 from . import native_pixels as pixels
 from .geo import DATA
+from .atlas_dream import DESIGN
 from .native_ui import Worker, image
 
 TEAL = "#54EAC6"
@@ -20,7 +21,14 @@ GOLD = "#ffbf60"
 ICONS = json.loads((DATA / "lucide.json").read_text(encoding="utf8"))
 
 
-@lru_cache(maxsize=128)
+# The same locally authored, path-only vector icons are used in both clients.
+for symbol, path in DESIGN["icons"].items():
+    ICONS[symbol] = ('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" '
+                     'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" '
+                     f'stroke-linecap="round" stroke-linejoin="round"><path d="{path}"/></svg>')
+
+
+@lru_cache(maxsize=256)
 def icon(name, color="#deebf8", size=18):
     renderer = QSvgRenderer(ICONS[name].replace("currentColor", color).encode())
     result = QIcon()
@@ -94,7 +102,8 @@ class Cards(QStyledItemDelegate):
         p.save()
         try:
             # Remove the platform's square selection highlight behind rounded cards.
-            p.fillRect(opt.rect, QColor(theme.surface))
+            if not self.strip:
+                p.fillRect(opt.rect, QColor(theme.surface))
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(
                 QPen(QColor(theme.ink if focus else theme.accent), 1.5) if active else Qt.NoPen
@@ -103,12 +112,16 @@ class Cards(QStyledItemDelegate):
             p.drawRoundedRect(box, theme.radius, theme.radius)
             pic = self.window.gallery.cache.get(key(row))
             if self.strip:
-                frame = box.adjusted(3, 3, -3, -25)
+                inset = theme.inset
+                frame = box.adjusted(inset, inset, -inset, -29)
+                if theme.key == "ocean":
+                    p.setPen(QPen(QColor(theme.accent if active else theme.blue), 2))
+                    p.drawLine(box.left()+16,box.bottom()-3,box.left()+43,box.bottom()-3)
             else:
                 side = min(48, box.height() - 10)
                 frame = QRect(box.right() - side - 8, box.center().y() - side // 2, side, side)
             path = QPainterPath()
-            path.addRoundedRect(frame, 7, 7)
+            path.addRoundedRect(frame, min(theme.radius-2,14), min(theme.radius-2,14))
             p.fillPath(path, QColor(theme.hover))
             if pic is not None and not isinstance(pic, str):
                 p.save()
@@ -137,7 +150,18 @@ class Cards(QStyledItemDelegate):
             p.setPen(QColor(theme.accent if active else theme.ink))
             text = box.adjusted(8, 0, -8, 0)
             if self.strip:
-                text.setTop(box.bottom() - 24)
+                text.setTop(box.bottom() - 27)
+                font.setBold(False)
+                font.setPixelSize(11)
+                p.setFont(font)
+                p.setPen(QColor(theme.accent if active else theme.muted))
+                number = QRect(text.left(), text.top(), 22, text.height())
+                p.drawText(number, Qt.AlignCenter, fa(f"{idx.row()+1:02d}"))
+                text.setLeft(text.left()+27)
+                font.setBold(True)
+                font.setPixelSize(13)
+                p.setFont(font)
+                p.setPen(QColor(theme.ink))
             else:
                 text.setRight(frame.left() - 9)
                 text.setTop(box.center().y() - 21)
@@ -208,15 +232,24 @@ class Gallery(QListWidget):
         for row in self.host.items:
             item = QListWidgetItem(row["name"])
             item.setToolTip(tooltip(row["name"] + "\n" + details(row)))
-            item.setSizeHint(QSize(142, self.height() - 14))
+            item.setSizeHint(self.card_size())
             self.addItem(item)
+        self.schedule()
+
+    def card_size(self):
+        theme = self.host.theme
+        height = self.height()-14
+        return QSize(max(143, round((height-34-theme.inset)*theme.ratio)+2*theme.inset+6),height)
+
+    def size_cards(self):
+        size = self.card_size()
+        for i in range(self.count()):
+            self.item(i).setSizeHint(size)
         self.schedule()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        for i in range(self.count()):
-            self.item(i).setSizeHint(QSize(142, self.height() - 14))
-        self.schedule()
+        self.size_cards()
 
     def showEvent(self, event):
         super().showEvent(event)

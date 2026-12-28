@@ -1,4 +1,4 @@
-import {RefObject, useEffect, useRef, useState} from 'react';
+import {RefObject, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Download, FileUp, FileCheck2, FolderOpen,
   History, Images, Layers3, Link2, Plus, RefreshCw, RotateCcw, Save, Search, X} from 'lucide-react';
 import {api, num, Photo, size} from './model';
@@ -66,6 +66,9 @@ export function Projects({page,show,dirty,reuse,open}:Props) {
   const [map,setMap]=useState<{photos:Photo[];project:ProjectMap}>();
   const [include,setInclude]=useState(false);
   const input=useRef<HTMLInputElement>(null), pending=useRef(false);
+  // Only a read requested by navigation can be deferred. Never replay a
+  // save, export, confirmation or processing action when another tab opens.
+  const nextView=useRef<(() => Promise<void>) | undefined>(undefined);
   const selected=draft.items[active], saved=!!draft.id&&!dirty.current;
   const ready=draft.items.filter(i=>i.layer);
   const identity={id:draft.id,revision:draft.revision};
@@ -80,7 +83,12 @@ export function Projects({page,show,dirty,reuse,open}:Props) {
     if(pending.current)return;
     pending.current=true;setBusy(true);setError('');setNotice('');
     try {await task();} catch(e) {setReview(undefined);setError((e as Error).message);}
-    finally {setBusy(false);pending.current=false;}
+    finally {
+      pending.current=false;
+      const load=nextView.current;
+      nextView.current=undefined;
+      if(load) void run(load); else setBusy(false);
+    }
   };
   const refreshList=async()=>setList((await projects<{projects:Summary[]}>('list')).projects);
   const search=async(n=1,set=collection)=>{
@@ -93,9 +101,12 @@ export function Projects({page,show,dirty,reuse,open}:Props) {
     setLogs(data);
     if(data.runs.length) await inspect(data.runs[0].id); else setReceipt(undefined);
   };
-  useEffect(()=>{
-    if(page==='projects') void run(async()=>{await refreshList();if(!choices)await search();});
-    if(page==='processing') void run(()=>loadRuns());
+  useLayoutEffect(()=>{
+    const load=page==='projects' ? async()=>{await refreshList();if(!choices)await search();} :
+        page==='processing' ? ()=>loadRuns() : undefined;
+    if (pending.current) nextView.current=load;
+    else if (load) void run(load);
+    return ()=>{nextView.current=undefined;};
   },[page,imageFilter]);
   const openProject=(id:string)=>{if(!unsaved()) void run(async()=>{
     replace(await projects<Draft>('open',{id}),'پروژه باز شد.');

@@ -12,7 +12,7 @@ from desktop_smoke import fixture, wait, Window, style, Difference
 import numpy as np
 import rasterio
 from PIL import Image
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -25,14 +25,13 @@ def pixels(im):
 
 
 def choose(w, index):
-    def select():
-        menu = QApplication.activePopupWidget()
-        menu.setActiveAction(menu.actions()[index])
-        QTest.keyClick(menu, Qt.Key_Return)
-
-    QTimer.singleShot(60, select)
     QTest.mouseClick(w.theme_btn, Qt.LeftButton)
-    wait(lambda: w.theme.title.startswith("شیشه" if index else "گرافیت"))
+    wait(lambda:w.commands.dialog is not None)
+    dialog=w.commands.dialog
+    key="ice" if index else "graphite"
+    QTest.mouseClick(dialog.themes[key], Qt.LeftButton)
+    QTest.mouseClick(dialog.save, Qt.LeftButton)
+    wait(lambda:w.commands.dialog is None and w.theme.key==key)
 
 
 def run(root):
@@ -62,7 +61,7 @@ def run(root):
 
     try:
         dpr = launch()
-        assert w.theme.title.startswith("گرافیت")
+        assert w.theme.title.startswith("شب قطبی")
         assert not w.panel.isVisible() and not w.gallery.isVisible()
         w.scan(str(folder))
         wait(lambda: len(w.items) == 2 and not w.activity.isVisible())
@@ -217,7 +216,7 @@ def run(root):
         for index in (0, 1):
             w = Window(root)
             launch()
-            assert w.theme.title.startswith("گرافیت" if index else "شیشه")
+            assert w.theme.title.startswith("شب قطبی" if index else "مروارید روشن")
             choose(w, index)
             w.close()
         assert snapshot() == before

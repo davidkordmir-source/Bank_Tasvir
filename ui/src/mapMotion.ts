@@ -1,18 +1,19 @@
+import {reducedMotion} from './dream';
 import L from 'leaflet';
 
 // One target for the wheel, trackpad and zoom buttons. Leaflet's regular wheel
 // handler ignores deltas while the CSS zoom transition is in progress.
 export function mapMotion(map: L.Map) {
   const container = map.getContainer();
-  const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let target = map.getZoom();
   let pointer: L.Point | undefined;
   let frame = 0;
 
   function applyMotion() {
-    map.options.inertia = !motion.matches;
-    map.options.zoomAnimation = !motion.matches;
-    if (motion.matches) map.stop();
+    const reduced=reducedMotion();
+    map.options.inertia = !reduced;
+    map.options.zoomAnimation = !reduced;
+    if (reduced) map.stop();
   }
   function settle() {
     if (!frame) target = map.getZoom();
@@ -26,7 +27,7 @@ export function mapMotion(map: L.Map) {
     const bounds = map.getPixelWorldBounds(target);
     center.x = Math.min(bounds.max!.x-half.x, Math.max(bounds.min!.x+half.x, center.x));
     center.y = Math.min(bounds.max!.y-half.y, Math.max(bounds.min!.y+half.y, center.y));
-    map.flyTo(map.unproject(center, target), target, {duration:.19, animate:!motion.matches});
+    map.flyTo(map.unproject(center, target), target, {duration:.19, animate:!reducedMotion()});
   }
   function zoom(delta: number, anchor?: L.Point) {
     const next = Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), target + delta));
@@ -44,14 +45,14 @@ export function mapMotion(map: L.Map) {
   applyMotion();
   map.on('moveend', settle);
   container.addEventListener('wheel', wheel, {passive:false});
-  motion.addEventListener('change', applyMotion);
+  window.addEventListener('atlas:motion', applyMotion);
   return {
     zoom,
     destroy() {
       cancelAnimationFrame(frame);
       map.off('moveend', settle);
       container.removeEventListener('wheel', wheel);
-      motion.removeEventListener('change', applyMotion);
+      window.removeEventListener('atlas:motion', applyMotion);
     },
   };
 }

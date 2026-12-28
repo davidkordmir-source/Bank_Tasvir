@@ -1,3 +1,4 @@
+import {reducedMotion} from './dream';
 import {useEffect, useRef, useState} from 'react';
 import {Earth, MapPinned, Minus, Plus, RotateCw, Scan, X} from 'lucide-react';
 import {api, type Bounds, type Photo} from './model';
@@ -158,11 +159,11 @@ export function GlobeDialog({photos,initial,close,open}:Props) {
     stop();
     const end={...next,scale:clamp(next.scale,terrain?8:1,2000000)};
     target.current=end;
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return setCamera(end);
+    if (reducedMotion()) return setCamera(end);
     const start=performance.now();
     function frame(now:number) {
       const t=1-(1-clamp((now-start)/260,0,1))**3;
-      if(t>=1) return setCamera(end);
+      if(t>=1 || reducedMotion()) return setCamera(end);
       setCamera({lon:wrap(camera.lon+t*wrap(end.lon-camera.lon)),lat:camera.lat+(end.lat-camera.lat)*t,
         scale:camera.scale*(end.scale/camera.scale)**t});
       anim.current=requestAnimationFrame(frame);

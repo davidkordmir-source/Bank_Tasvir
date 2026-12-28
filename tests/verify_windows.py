@@ -45,8 +45,13 @@ def check(path,seven):
         assert helper.FILE_HEADER.Machine==0x8664 and b"bcrypt.dll" in {lib.dll.lower() for lib in helper.DIRECTORY_ENTRY_IMPORT}
         assert version.encode("utf-16le") in payload
         assert read("runtime/python313.dll")[:2]==b"MZ" and read("runtime/Lib/site-packages/PySide6/plugins/platforms/qwindows.dll")[:2]==b"MZ"
-        for name in ("desktop.py","main.py","bank/data/brand.svg","bank/data/borders.zip","bank/windows_recycle.py"):
-            assert read(name)==(ROOT/name).read_bytes()
+        assert read("Guide-FA.txt").decode("utf-8-sig")== (ROOT/"README.md").read_text(encoding="utf-8")
+        for name in ("desktop.py","main.py","bank/data/brand.svg","bank/data/borders.zip",
+                     "bank/data/atlas-dream.json","bank/atlas_dream.py","bank/native_dream.py","bank/web/index.html"):
+            assert read(name)==(ROOT/name).read_bytes(),name
+        for item in [*(ROOT/"bank").glob("*.py"),*(ROOT/"bank/web/assets").glob("*.css"),
+                     *(ROOT/"bank/web/assets").glob("*.js")]:
+            assert read(item.relative_to(ROOT).as_posix())==item.read_bytes(),item.name
         for item in (ROOT/"bank/data/fsrcnn").iterdir():
             assert read(item.relative_to(ROOT).as_posix())==item.read_bytes()
         cv = "runtime/Lib/site-packages/cv2/"

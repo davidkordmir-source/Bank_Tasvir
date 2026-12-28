@@ -1,3 +1,4 @@
+import {reducedMotion} from './dream';
 import {useEffect, useRef, useState} from 'react';
 import {Check, ChevronDown, Globe2, Crosshair, Layers, MapPinned, Maximize, Minus,
   Minimize, Plus, Scan, X, MapPin, ImagePlus, LocateFixed, Mountain, Map, Satellite} from 'lucide-react';
@@ -20,6 +21,7 @@ type Props = {
   drawRequest:number;
   pin?: Coordinate;
   clearPin:()=>void;
+  shortcut:string;
   coordinates:()=>void;
   windows:boolean;
   categories:Categories;
@@ -242,7 +244,7 @@ export function AtlasMap(props: Props) {
   }
 
   useEffect(() => {
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reduced = reducedMotion();
     const map = L.map(element.current!, {
       crs: L.CRS.EPSG4326, maxZoom: 22, zoomSnap: 0, zoomDelta: 1, maxBounds: world,
       maxBoundsViscosity: 1, zoomControl: false, attributionControl: false,
@@ -538,8 +540,8 @@ export function AtlasMap(props: Props) {
       <button className={'planet-button'+(planet?' enabled':'')} title="تنظیم نقشهٔ جهان" onClick={()=>{
         setLayers(false);setConfigure(true);
       }}><Layers size={16}/><span>جزئیات جهان</span><small>{problem?'خطای فایل':planet?(planet.full?'فعال':'پوشش محدود'):'غیرفعال'}</small></button>
-      <button className="coordinate-open" aria-label="رفتن به مختصات" aria-keyshortcuts="Alt+J"
-        title="رفتن به مختصات (Alt+J)" disabled={draw||props.picking} onClick={props.coordinates}>
+      <button className="coordinate-open" aria-label="رفتن به مختصات" aria-keyshortcuts={props.shortcut||undefined}
+        title={'رفتن به مختصات'+(props.shortcut?' ('+props.shortcut+')':'')} disabled={draw||props.picking} onClick={props.coordinates}>
         <MapPin size={17}/><span>مختصات</span>
       </button>
     </div>

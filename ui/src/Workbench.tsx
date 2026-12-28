@@ -71,7 +71,7 @@ export function Workbench({initial='mosaic',summary,revision,photos,focus,projec
   const real = [...new Map([picked,focus,...pageItems,...board].filter((p):p is Photo=>!!p&&!p.error)
     .map(p=>[p.id,p])).values()];
   return <DockContext value={{layout,change}}>
-    <dialog ref={ref} className="wb" aria-label="کارگاه پردازش" onCancel={e=>{if (e.target===e.currentTarget) {e.preventDefault();exit();}}}>
+    <dialog ref={ref} className="wb" data-page={page} aria-label="کارگاه پردازش" onCancel={e=>{if (e.target===e.currentTarget) {e.preventDefault();exit();}}}>
       <div className="wb-bar wb-row">
         <h2 className="wb-row"><PanelsTopLeft size={23}/>کارگاه پردازش</h2>
         <div className="wb-tabs wb-row" role="group" aria-label="ابزارها">

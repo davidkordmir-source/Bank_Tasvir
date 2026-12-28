@@ -2,7 +2,7 @@ import brand from '../../bank/data/brand.svg?url';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {
-  FolderOpen, PanelsTopLeft, GalleryVerticalEnd, Orbit, ArrowDownToLine, ArrowDownWideNarrow, ChevronDown, ChevronLeft, ChevronRight, CircleHelp,
+  ArrowDownToLine, ArrowDownWideNarrow, ChevronDown, ChevronLeft, ChevronRight, CircleHelp,
   Cloud, CloudSun, Eye, EyeOff, ImageOff, PenLine, Scan as Draw, Settings2, Database, FolderPlus, Globe2, HardDrive, Images, LayoutGrid, List, MapPin, MapPinOff,
   Menu, PanelRightClose, RefreshCw, Search, SlidersHorizontal, Star, X, LocateFixed, CalendarDays, ShieldCheck,
 } from 'lucide-react';
@@ -21,6 +21,9 @@ import {GlobeDialog} from './Globe';
 import {Workbench} from './Workbench';
 import {Coordinate, Coordinates} from './Coordinates';
 import {parameterWheel} from './parameterWheel';
+import {commands, shortcut, useAppearance, useFocusMode} from './dream';
+import {Appearance, Commands, DreamIcon} from './Dream';
+import './dream.css';
 
 const flags = import.meta.glob('../../node_modules/flag-icons/flags/4x3/*.svg', {eager:true, import:'default', query:'?url'});
 
@@ -77,7 +80,7 @@ function App() {
   const [mobileMenu, setMobileMenu] = useState(false);
   const [collapsed,setCollapsed] = useState(false);
   const [list, setList] = useState(false);
-  const [dialog, setDialog] = useState<'projects'|'coordinates'|'workbench'|'studio'|'globe'|'region'|'quality'|'import'|'filter'|'help'|'gaps'|'compare'|'plan'|'change'|'time'|''>('');
+  const [dialog, setDialog] = useState<'palette'|'appearance'|'keys'|'processing'|'projects'|'coordinates'|'workbench'|'studio'|'globe'|'region'|'quality'|'import'|'filter'|'help'|'gaps'|'compare'|'plan'|'change'|'time'|''>('');
   const [detail, setDetail] = useState<Photo | null>(null);
   const [focus, setFocus] = useState<Photo | null>(null);
   const [pin,setPin] = useState<Coordinate>();
@@ -162,22 +165,81 @@ function App() {
     if (e.name !== 'AbortError') setNotice(e.message);
   }
 
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (document.querySelector('dialog')) return;
-      if (e.key === 'Escape') { setMobileMenu(false); setExpanded(false); }
-      if (!e.ctrlKey && !e.shiftKey && e.altKey && !e.metaKey && e.code==='KeyJ' && !document.querySelector('.atlas.drawing')) {
-        e.preventDefault();setDialog('coordinates');
+  const appearance=useAppearance(showError);
+  const immersive=useFocusMode();
+  const keys=appearance.keys;
+  const [cinema,setCinema]=useState(false);
+  const [origin,setOrigin]=useState<DOMRect>();
+  const scene=expanded?'map':hiddenMap||hiddenReview?'archive':'shared';
+  const compact=()=>matchMedia('(max-width:900px)').matches;
+  const hint=(title:string,id:string)=>title+(keys[id]?'  •  '+keys[id]:'');
+  const available=(id:string)=>!(hiddenReview && ['map','globe','back','focus'].includes(id)) &&
+    !(id==='goto' && (timePick||document.querySelector('.atlas.drawing'))) &&
+    !(id==='add' && !scan) &&
+    (!['appearance','keys','motion','performance'].includes(id)||appearance.loaded);
+  function run(id:string) {
+    if (!available(id)) return;
+    if (immersive.focused && !['focus','palette','motion','performance','appearance','keys','help'].includes(id))
+      immersive.leave();
+    if (id!=='panel') setMobileMenu(false);
+    setExportOpen(false);
+    setDialog('');
+    switch (id) {
+      case 'map': setHiddenMap(false); setExpanded(true); break;
+      case 'archive': setExpanded(false); setHiddenMap(true); break;
+      case 'back': setExpanded(false); setHiddenMap(false); break;
+      case 'focus': immersive.toggle(); break;
+      case 'panel':
+        if (scene==='map') setExpanded(false);
+        if (compact()) setMobileMenu(v=>!v);
+        else setCollapsed(scene==='map'?false:!collapsed);
+        break;
+      case 'gallery':
+        setExpanded(false); setHiddenMap(true); setList(false);
+        setCinema(!(cinema && scene==='archive' && !list)); break;
+      case 'search':
+        if (scene==='map') setExpanded(false);
+        requestAnimationFrame(()=>input.current?.focus()); break;
+      case 'add': setDialog('import'); break;
+      case 'goto': setDialog('coordinates'); break;
+      case 'history': setDialog('processing'); break;
+      case 'motion': case 'performance': {
+        const name=id==='motion'?'reduced':'economy';
+        const enabled=!appearance.value[name];
+        void appearance.save({...appearance.value,[name]:enabled}).then(()=>
+          setNotice((id==='motion'?'کاهش حرکت':'حالت کم‌مصرف')+(enabled?' فعال شد':' غیرفعال شد'))
+        ).catch(showError);
+        break;
       }
-      if (e.key === 'F1') {e.preventDefault(); setDialog('help');}
-      if (e.key === '/' && !(e.target instanceof HTMLInputElement) && document.activeElement !== input.current) {
+      case 'palette': case 'appearance': case 'keys': case 'projects': case 'workbench': case 'studio':
+      case 'globe': case 'filter': case 'help': setDialog(id);
+    }
+  }
+
+  useEffect(()=>{
+    function key(e:KeyboardEvent) {
+      if (e.isComposing || e.defaultPrevented || document.querySelector('dialog[open]')) return;
+      if (e.key==='Escape') {
+        if (immersive.focused) immersive.leave();
+        else if (mobileMenu) setMobileMenu(false);
+        else if (exportOpen) setExportOpen(false);
+        else if (!document.querySelector('.atlas.drawing')) {setExpanded(false);setHiddenMap(false);}
+        return;
+      }
+      const code=shortcut(e);
+      if (!code || e.getModifierState('AltGraph')) return;
+      // Do not take printable keys or editing shortcuts from a text field.
+      if (e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable=true]') &&
+          code!==keys.palette && code!==keys.help) return;
+      const command=commands.find(c=>keys[c.id]===code);
+      if (command && available(command.id)) {
         e.preventDefault();
-        input.current?.focus();
+        if (!e.repeat) run(command.id);
       }
-    };
-    document.addEventListener('keydown', key);
-    return () => document.removeEventListener('keydown', key);
-  }, []);
+    }
+    document.addEventListener('keydown',key);
+    return ()=>document.removeEventListener('keydown',key);
+  });
 
   useEffect(() => {
     if (!notice) return;
@@ -310,35 +372,62 @@ function App() {
   const hasFilters = !!(filters.from || filters.to || filters.root_id || filters.bands);
   const active = area || hasFilters || filters.bbox || filters.q || filters.country || filters.view !== 'all';
   const title = project?.path?.split(' / ').at(-1) || filters.region || filters.country || (filters.q ? 'نتایج جست‌وجو' : views[filters.view]);
-  return <div className={'app' + (mobileMenu ? ' menu-open' : '') + (collapsed ? ' collapsed' : '')}>
+  return <div data-scene={scene} data-focus={immersive.focused?'on':'off'}
+    data-cinema={cinema&&!list&&!hiddenReview?'on':'off'} className={'app' + (mobileMenu ? ' menu-open' : '') + (collapsed ? ' collapsed' : '')}>
+    {immersive.focused&&<button className="focus-exit" onClick={immersive.leave} title="خروج از تمرکز">
+      <DreamIcon name="AtlasBack"/>بازگشت<kbd>Esc</kbd>
+    </button>}
     <header className="top">
       <div className="brand">
         <button className="plain mobile-toggle" title="منو" aria-expanded={mobileMenu} aria-controls="library"
           onClick={() => setMobileMenu(!mobileMenu)}>{mobileMenu ? <X/> : <Menu/>}</button>
         <img className="logo" alt="" src={brand}/>
-        <div className="wordmark"><h1>بانک تصویر</h1><span>آرشیو تصاویر ماهواره‌ای</span></div>
+        <div className="wordmark"><h1>بانک تصویر</h1><span dir="ltr">Atlas Dream</span></div>
       </div>
       <div className="tools">
         <button className="plain nav-toggle" title={collapsed?'نمایش کتابخانه':'جمع کردن کتابخانه'}
-          aria-controls="library" aria-expanded={!collapsed} onClick={()=>setCollapsed(!collapsed)}><PanelRightClose size={19}/></button>
+          aria-controls="library" aria-expanded={!collapsed} onClick={()=>run('panel')}><PanelRightClose size={19}/></button>
         <div className="search">
           <Search size={19}/>
           <input ref={input} aria-label="جست‌وجو" placeholder="جست‌وجوی تصویر، کشور یا منطقه…" value={search}
             onChange={e => setSearch(e.target.value)}/>
-          {search ? <button className="plain" aria-label="پاک کردن جست‌وجو" onClick={() => setSearch('')}><X size={15}/></button> : <kbd>/</kbd>}
+          {search ? <button className="plain" aria-label="پاک کردن جست‌وجو" onClick={() => setSearch('')}><X size={15}/></button> : keys.search&&<kbd dir="ltr">{keys.search}</kbd>}
         </div>
         <div className="spacer"/>
-        <button className="secondary projects-link" title="مدیر پروژه‌ها و شناسنامهٔ پردازش" aria-label="مدیر پروژه‌ها" onClick={()=>setDialog('projects')}>
-          <FolderOpen size={18}/><span>پروژه‌ها</span>
+        <button className="dream-action command-link" title={hint('فرمان سریع','palette')} aria-label="فرمان سریع"
+          aria-keyshortcuts={keys.palette||undefined} onClick={()=>run('palette')}>
+          <DreamIcon name="AtlasCommand"/><span>فرمان سریع</span>{keys.palette&&<kbd dir="ltr">{keys.palette}</kbd>}
         </button>
+        <nav className="dream-route" aria-label="فضای کار">
+          {scene!=='shared'&&!hiddenReview&&<button className="back-link" title={hint('بازگشت به نمای مشترک','back')}
+            aria-label="بازگشت به نمای مشترک" onClick={()=>run('back')}><DreamIcon name="AtlasBack"/><span>بازگشت</span></button>}
+          <button className="map-link" title={hint('نمای نقشه','map')} disabled={hiddenReview} aria-label="نمای نقشه"
+            aria-pressed={scene==='map'} onClick={()=>run(scene==='map'?'back':'map')}>
+            <DreamIcon name="AtlasMap"/><span>نقشه</span>
+          </button>
+          <button className="archive-link" title={hint('آرشیو تصاویر','archive')} aria-label="آرشیو تصاویر" aria-pressed={scene==='archive'}
+            onClick={()=>run(scene==='archive'&&!hiddenReview?'back':'archive')}>
+            <DreamIcon name="AtlasArchive"/><span>آرشیو</span>
+          </button>
+          <button className="secondary projects-link" title={hint('مدیر پروژه‌ها و شناسنامهٔ پردازش','projects')}
+            aria-label="مدیر پروژه‌ها" onClick={()=>run('projects')}>
+            <DreamIcon name="AtlasProjects"/><span>پروژه‌ها</span>
+          </button>
+        </nav>
+        <button className="dream-action style-link"
+          title={appearance.failed?'تلاش دوباره برای خواندن تنظیمات':hint('ظاهر و حرکت','appearance')}
+          aria-label="ظاهر و حرکت" disabled={!appearance.loaded&&!appearance.failed}
+          onClick={()=>appearance.failed?appearance.reload():run('appearance')}><DreamIcon name="AtlasStyle"/></button>
+        <button className="dream-action focus-link" title={hint('حالت تمرکز','focus')} aria-label="حالت تمرکز"
+          disabled={hiddenReview} onClick={()=>run('focus')}><DreamIcon name="AtlasFocus"/></button>
         <button className="secondary wb-link" title="کارگاه پردازش" aria-label="کارگاه پردازش" onClick={()=>setDialog('workbench')}>
-          <PanelsTopLeft size={18}/><span>کارگاه پردازش</span>
+          <DreamIcon name="AtlasWorkbench"/><span>کارگاه پردازش</span>
         </button>
         <button className="secondary studio-link" title="گالری و میز کار" onClick={()=>setDialog('studio')}>
-          <GalleryVerticalEnd size={18}/><span>گالری و میز کار</span>
+          <DreamIcon name="AtlasGallery"/><span>گالری و میز کار</span>
         </button>
         <button className="secondary globe-link" disabled={hiddenReview} title="کرهٔ سه‌بعدی" onClick={()=>setDialog('globe')}>
-          <Orbit size={18}/><span>کرهٔ سه‌بعدی</span>
+          <DreamIcon name="AtlasGlobe"/><span>کرهٔ سه‌بعدی</span>
         </button>
         {!demo && summary?.roots.some(r=>r.enabled)
           ? <button className="offline" onClick={() => setDialog('import')}>
@@ -388,13 +477,13 @@ function App() {
           <span>{demo ? 'آرشیو نمونه' : 'آرشیو من'}<small>{demo ? 'رفتن به آرشیو من' : size(summary?.size ?? 0) + ' • دیدن نمونه‌ها'}</small></span>
           <ChevronLeft size={16}/>
         </button>
-        <button className="help" onClick={() => setDialog('help')}><CircleHelp size={17}/> راهنمای برنامه <kbd>F1</kbd></button>
+        <button className="help" onClick={() => setDialog('help')}><CircleHelp size={17}/> راهنمای برنامه {keys.help&&<kbd dir="ltr">{keys.help}</kbd>}</button>
       </div>
     </aside>
     <main className={expanded ? 'expanded' : hiddenMap || hiddenReview ? 'no-map' : ''}>
       {demo !== undefined && <AtlasMap drawRequest={drawRequest} windows={!!scan?.windows} categories={{items:summary?.districts ?? [],saved}}
         query={hiddenReview ? 'view=missing&demo=0' : query} onProject={loadProject} bbox={filters.bbox} project={project?.geometry} focus={focus} expanded={expanded}
-        pin={pin} clearPin={()=>setPin(undefined)} coordinates={()=>setDialog('coordinates')}
+        shortcut={keys.goto} pin={pin} clearPin={()=>setPin(undefined)} coordinates={()=>setDialog('coordinates')}
         destination={destination} highlighted={highlighted} onHighlight={setHighlighted} picking={timePick} timePick={timePick} onPick={(latlng,radius) => {
           setTimePick(false);
           if(latlng && radius) {
@@ -428,7 +517,11 @@ function App() {
             </select>
           </div>
           <div className="layout">
-            <button title="نمای شبکه‌ای" aria-pressed={!list} className={!list ? 'selected' : ''} onClick={() => setList(false)}><LayoutGrid size={17}/></button>
+            {!hiddenReview&&<button title={hint('گالری سینمایی','gallery')} aria-label="گالری سینمایی"
+              aria-pressed={!list&&cinema} className={!list&&cinema?'selected':''}
+              onClick={()=>run('gallery')}><DreamIcon name="AtlasGallery" size={18}/></button>}
+            <button title="نمای شبکه‌ای" aria-pressed={!list&&!cinema} className={!list&&!cinema ? 'selected' : ''}
+              onClick={()=>{setList(false);setCinema(false);}}><LayoutGrid size={17}/></button>
             <button title="نمای فهرست" aria-pressed={list} className={list ? 'selected' : ''} onClick={() => setList(true)}><List size={19}/></button>
           </div>
         </div>
@@ -459,7 +552,7 @@ function App() {
               : !running && <button className="primary" onClick={() => setDialog('import')}><FolderPlus size={17}/> افزودن پوشه</button>}
           </div>}
           <div className={list ? 'cards list' : 'cards'}>
-            {result?.items.map(photo => hiddenReview ?
+            {result?.items.map((photo,index) => hiddenReview ?
               <article key={photo.id} className="hidden-photo" onContextMenu={e=>archiveMenu(e,photo,setArchive)}>
                 <button className="card" title="گزارش بررسی تصویر" onClick={()=>setArchive({photo,action:'report'})}>
                   <div className="caption">
@@ -473,13 +566,16 @@ function App() {
               onContextMenu={e=>archiveMenu(e,photo,setArchive)}
               onMouseEnter={()=>setHighlighted(photo.mappable ? photo.id : undefined)} onMouseLeave={()=>setHighlighted(undefined)}
               onFocus={()=>setHighlighted(photo.mappable ? photo.id : undefined)} onBlur={()=>setHighlighted(undefined)}>
-              <button className="card" onClick={() => setDetail(photo)}>
+              <button className="card" onClick={e=>{
+                setOrigin(e.currentTarget.querySelector('.thumb')?.getBoundingClientRect());setDetail(photo);
+              }}>
                 <div className="thumb"><Preview offline={offline(photo)} photo={photo}/>
                   {!demo && !list && photo.cloud_pct != null && <span className="cloud-chip" title={cloudLabel(photo)}>
                     <Cloud size={13}/>{num(+photo.cloud_pct.toFixed(1))}٪ {photo.cloud_source==='RGB' ? 'برآورد' :
                       photo.cloud_source==='QA_PIXEL' ? 'QA' : 'فایل'}</span>}
                 </div>
                 <div className="caption">
+                  {cinema&&!list&&<b className="frame-index" aria-hidden="true">{num(index+1)}</b>}
                   <strong dir="auto" title={photo.name}>{photo.name}</strong>
                   <span><MapPin size={14}/>{photo.mappable && photo.country || 'بدون موقعیت'}{photo.mappable && photo.region && '، ' + photo.region}{photo.mappable && photo.nearby && ' · نزدیک ' + photo.nearby}</span>
                 </div>
@@ -501,11 +597,15 @@ function App() {
         </div>
       </div>
     </main>
+    {dialog==='palette'&&<Commands keys={keys} run={run} available={available} close={()=>setDialog('')}/>}
+    {(dialog==='appearance'||dialog==='keys')&&<Appearance value={appearance.value} save={appearance.save}
+      showKeys={dialog==='keys'} close={()=>setDialog('')}/>}
     {dialog === 'coordinates' && <Coordinates previous={pin} close={()=>setDialog('')} go={p=>{
       if (hiddenReview) update(initial);
       setHiddenMap(false);setMobileMenu(false);setPin({...p});setDialog('');
     }}/>}
-    {(dialog === 'workbench'||dialog === 'projects') && <Workbench initial={dialog==='projects'?'projects':'mosaic'} summary={summary} revision={revision}
+    {(dialog === 'workbench'||dialog === 'projects'||dialog === 'processing') &&
+      <Workbench initial={dialog==='workbench'?'mosaic':dialog} summary={summary} revision={revision}
       photos={demo || hiddenReview ? [] : result?.items ?? []} focus={demo || hiddenReview ? undefined : focus ?? undefined}
       project={project?.key.startsWith('district:') ? project.key : undefined} area={filters.bbox}
       close={()=>setDialog('')} open={setDetail} sources={()=>setDialog('import')} refresh={refresh}/>}
@@ -534,12 +634,12 @@ function App() {
     {dialog==='plan' && <PlanDialog query={query} close={()=>setDialog('')}/>}
     {dialog === 'gaps'  && <GapDialog query={query} close={() => setDialog('')}/>}
     {dialog === 'compare' && <CompareDialog key={pairVersion} pair={pair} close={() => setDialog('')}/>}
-    {dialog === 'help' && <Help close={() => setDialog('')}/>}
-    {detail && <DetailDialog photo={detail} offline={offline(detail)} windows={!!scan?.windows} toggle={toggle}
-      archive={setArchive} close={() => setDetail(null)}
+    {dialog === 'help' && <Help keys={keys} close={() => setDialog('')}/>}
+    {detail && <DetailDialog origin={origin} photo={detail} offline={offline(detail)} windows={!!scan?.windows} toggle={toggle}
+      archive={setArchive} close={() => {setDetail(null);setOrigin(undefined);}}
       locate={() => {
         if (hiddenReview) update(initial);
-        setDialog('');setFocus({...detail});setHiddenMap(false);setDetail(null);
+        setDialog('');setOrigin(undefined);setFocus({...detail});setHiddenMap(false);setDetail(null);
       }}/>}
     {archive && <ArchiveDialog request={archive} windows={!!scan?.windows} close={()=>setArchive(undefined)}
       changed={archiveChanged}/>}
