@@ -1,4 +1,4 @@
-"""Local GeoTIFF inspection and rendering. All catalog coordinates are WGS 84."""
+"""Local raster inspection and rendering. All catalog coordinates are WGS 84."""
 
 import gzip
 import os
@@ -22,7 +22,7 @@ from rasterio.warp import transform
 
 from .analysis import outline
 from .quality import assess
-from .safety import OPTIONS, open_tiff, regular_file, directory as check_directory, local_output
+from .safety import OPTIONS, open_raster, regular_file, directory as check_directory, local_output
 
 DATA = Path(__file__).parent / "data"
 FILE_CHANGED = "فایل تغییر کرده است. پس از همگام‌سازی خودکار دوباره تلاش کنید."
@@ -134,7 +134,7 @@ def acquisition_date(ds):
 def image_metadata(path, atlas):
     meta = {"acquired": "", "sensor":"", "geo_state": "failed", "cloud_source": "unknown"}
     try:
-        with open_tiff(path) as ds:
+        with open_raster(path) as ds:
             meta.update(acquired=acquisition_date(ds), width=ds.width, height=ds.height, bands=ds.count,
                         dtype=ds.dtypes[0], crs=ds.crs.to_string() if ds.crs else "")
             tags = {k.upper(): v.strip() for k,v in ds.tags().items()}
@@ -209,7 +209,7 @@ def read_pixels(ds, width, height, window=None):
 
 def render(path, size):
     """Request a decimated GDAL read, using internal overviews when available."""
-    with open_tiff(path) as ds:
+    with open_raster(path) as ds:
         ratio = min(1.0, size / max(ds.width, ds.height))
         width, height = max(1, round(ds.width * ratio)), max(1, round(ds.height * ratio))
         values, _ = read_pixels(ds, width, height)

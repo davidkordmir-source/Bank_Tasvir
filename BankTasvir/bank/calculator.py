@@ -21,7 +21,7 @@ from . import native_pixels as pixels
 from .coverage import explicit_mask
 from .duplicates import checked_path
 from .facets import ACTIVE, LIVE
-from .safety import _companions, open_tiff
+from .safety import _companions, open_raster
 
 # Eight encoded previews at 384 × 384 × RGBA are below 7 MiB even with
 # incompressible pixels. Never cache raw point reads or a live GDAL handle.
@@ -298,7 +298,7 @@ def inspect(db,body,stop=None):
     row = active(db,body.get("id"))
     expr = Formula(body.get("formula","B1"))
     path,stamp = source_version(row)
-    with open_tiff(path,sidecars=True) as ds:
+    with open_raster(path,sidecars=True) as ds:
         expr.check(ds)
         x,y = body.get("x",ds.width//2),body.get("y",ds.height//2)
         if type(x) is not int or type(y) is not int or not 0<=x<ds.width or not 0<=y<ds.height:

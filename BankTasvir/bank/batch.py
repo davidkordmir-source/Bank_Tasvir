@@ -22,7 +22,7 @@ import rasterio
 from rasterio.windows import Window
 
 from . import calculator, catalog, studio
-from .safety import directory, local_output, open_tiff, regular_file
+from .safety import directory, local_output, open_raster, regular_file
 
 
 LIMIT = 2000
@@ -165,7 +165,7 @@ def render(row,formula,fmt,target,progress):
         raise ValueError(BAD)
     with ExitStack() as stack:
         path,stamp = calculator.source_version(row)
-        ds = stack.enter_context(open_tiff(path,sidecars=True))
+        ds = stack.enter_context(open_raster(path,sidecars=True))
         expr.check(ds)
         count = ds.width*ds.height
         if count>2**32:

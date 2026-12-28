@@ -1,4 +1,4 @@
-"""On-demand spherical area estimate using bounded native-resolution TIFF reads."""
+"""On-demand spherical area estimate using bounded native-resolution raster reads."""
 import math
 
 import numpy as np
@@ -9,7 +9,7 @@ from rasterio.warp import transform
 from rasterio.windows import Window
 
 from . import analysis
-from .safety import open_tiff, regular_file
+from .safety import open_raster, regular_file
 from .geo import FILE_CHANGED, display_bands
 
 MAX_SAMPLES = 65536
@@ -93,7 +93,7 @@ def plan(ds, overlap, indexes, cancel):
     block_bytes = bh*bw*(sum(np.dtype(dtype).itemsize for dtype in ds.dtypes) + len(indexes))
     block_bytes += mask_block_bytes(ds)
     if block_bytes > MAX_BLOCK_BYTES:
-        raise ValueError("بلوک داخلی این TIFF از حد حافظهٔ مجاز بزرگ‌تر است.")
+        raise ValueError("بلوک داخلی این تصویر از حد حافظهٔ مجاز بزرگ‌تر است.")
     stride = math.ceil(ds.width / bw) * math.ceil(bw / MAX_SIDE)
     budget = MAX_SAMPLES
     while budget >= 64:
@@ -164,7 +164,7 @@ def estimate(row, region, cancel=None):
         path = regular_file(row["path"], allow_share=True)
         verify()
         # Probe the standard .msk sidecar by name without enumerating the directory.
-        with open_tiff(path, sidecars=True) as ds:
+        with open_raster(path, sidecars=True) as ds:
             if not ds.crs or ds.transform.is_identity or not ds.transform.determinant:
                 raise ValueError("مرجع مکانی معتبر در فایل یافت نشد.")
             bands = display_bands(ds)
