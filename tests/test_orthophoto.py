@@ -10,7 +10,8 @@ from unittest.mock import patch
 import numpy as np
 import rasterio
 from rasterio.transform import from_origin
-from rasterio.warp import transform
+from rasterio.enums import Resampling
+from rasterio.warp import reproject, transform
 
 from bank import catalog, ortho_grid, scan
 from test_mosaic import Atlas
@@ -135,6 +136,27 @@ class OrthophotoTest(unittest.TestCase):
             np.testing.assert_array_equal(out.read()[:,rows,cols],raw.read()[:,j,i])
         self.assertIsNone(result['accuracy'])
         self.submit(False,mode='ortho',ortho_confirmed=True,paths=[str(src)])
+
+    def test_gdal_reference_warp_with_varying_relief(self):
+        # A smooth synthetic landscape. Compare the actual output, not just
+        # isolated RPC calls. Fix kernel scales for point-centre interpolation
+        # because GDAL otherwise widens the filter on downsampling.
+        y,x = np.mgrid[:512,:512]
+        src, dem, _ = make_scene(self.inputs,size=512,height=30+50*np.sin(x/78)*np.cos(y/97))
+        for method in ('nearest','bilinear'):
+            result = self.submit(mode='rpc',paths=[str(src)],dem_path=str(dem),
+                                 heights_confirmed=True,method=method,pixel=3.)['result']
+            with rasterio.open(src) as raw, rasterio.open(Path(result['path'])/'ortho.tif') as out:
+                product = out.read()
+                mask = out.dataset_mask() > 0
+                expected = np.full(product.shape,-1.,dtype='float64')
+                reproject(raw.read(),expected,rpcs=raw.rpcs,src_crs=4326,dst_crs=out.crs,
+                          dst_transform=out.transform,dst_nodata=-1,resampling=getattr(Resampling,method),
+                          RPC_DEM=str(dem),RPC_DEMINTERPOLATION='bilinear',RPC_DEM_APPLY_VDATUM_SHIFT='NO',
+                          ERROR_THRESHOLD=0,XSCALE=1,YSCALE=1,num_threads=1)
+                self.assertGreater(mask.sum(),200000)
+                np.testing.assert_array_equal(mask,expected[0]>=0)
+                np.testing.assert_array_equal(product[:,mask],np.rint(expected[:,mask]))
 
     def test_rpc_explicit_only_and_errors_not_substituted(self):
         src,dem,rpc = make_scene(self.inputs,embedded=False)

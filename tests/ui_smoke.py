@@ -116,7 +116,8 @@ def check(url, folder):
         expect(page.locator(".compare-toggle:disabled")).to_have_count(1)
         page.get_by_title("جست‌وجو در محدوده").click()
         box = page.locator(".map").bounding_box()
-        page.mouse.move(box["x"] + box["width"]*.48, box["y"] + 30)
+        # Begin on the Leaflet canvas, below the coordinate and layer controls.
+        page.mouse.move(box["x"] + box["width"]*.48, box["y"] + box["height"]*.23)
         page.mouse.down()
         page.mouse.move(box["x"] + box["width"]*.80, box["y"] + box["height"]*.8, steps=6)
         page.mouse.up()
