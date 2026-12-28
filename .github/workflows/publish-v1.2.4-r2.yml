@@ -1,0 +1,138 @@
+name: Verify and publish the Windows project fix for Bank Tasvir v1.2.4
+on:
+  push:
+    branches: ["release/v1.2.4-r2"]
+permissions: {}
+concurrency: bank-tasvir-publication-v1.2.4
+jobs:
+  verify:
+    if: github.repository == 'davidkordmir-source/Bank_Tasvir'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Fetch and verify the complete x64 distribution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          curl.exe -fsSL --retry 3 -o package.zip "https://github.com/davidkordmir-source/Bank_Tasvir/archive/refs/heads/windows-v1.2.4-r2.zip"
+          if ($LASTEXITCODE -ne 0) { throw "Download failed" }
+          if ((Get-FileHash package.zip -Algorithm SHA256).Hash -ne 'fd43a6a9cec9f345eb7b2460d18ab125d63fbcc3cc27be76403e3b3290bf0bfd') { throw 'Checksum mismatch' }
+          curl.exe -fsSL --retry 3 -o source.zip "https://github.com/davidkordmir-source/Bank_Tasvir/archive/b7dd190b04ca1f5f4a42b1b19fbb048b0a2c98f8.zip"
+          if ($LASTEXITCODE -ne 0) { throw "Test source download failed" }
+          tar.exe -xf package.zip
+          if ($LASTEXITCODE -ne 0) { throw "Package extraction failed" }
+          tar.exe -xf source.zip "Bank_Tasvir-b7dd190b04ca1f5f4a42b1b19fbb048b0a2c98f8/tests"
+          if ($LASTEXITCODE -ne 0) { throw "Test extraction failed" }
+      - name: Install, launch the installed copy and uninstall without removing a profile
+        timeout-minutes: 9
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PROJ_NETWORK = 'OFF'
+          $env:BANK_SOFTWARE = '1'
+          $env:ATLAS_FRESH_RUNNER = '${{ runner.environment }}'
+          $tests = (Resolve-Path 'Bank_Tasvir-b7dd190b04ca1f5f4a42b1b19fbb048b0a2c98f8/tests').Path
+          Set-Location 'Bank_Tasvir-windows-v1.2.4-r2/BankTasvir'
+          & .\runtime\python.exe -I -B -u (Join-Path $tests 'windows_setup.py')
+          if ($LASTEXITCODE -ne 0) { throw 'Failed windows_setup.py' }
+      - name: Launch the portable Windows x64 executable and check its temporary catalog
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PROJ_NETWORK = 'OFF'
+          $env:BANK_SOFTWARE = '1'
+          $env:ATLAS_FRESH_RUNNER = '${{ runner.environment }}'
+          $tests = (Resolve-Path 'Bank_Tasvir-b7dd190b04ca1f5f4a42b1b19fbb048b0a2c98f8/tests').Path
+          Set-Location 'Bank_Tasvir-windows-v1.2.4-r2/BankTasvir'
+          & .\runtime\python.exe -I -B -u (Join-Path $tests 'windows_launch.py')
+          if ($LASTEXITCODE -ne 0) { throw 'Failed windows_launch.py' }
+      - name: Save, reopen, check journal, preview, move and relink a project on Windows
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PROJ_NETWORK = 'OFF'
+          $env:BANK_SOFTWARE = '1'
+          $env:ATLAS_FRESH_RUNNER = '${{ runner.environment }}'
+          $tests = (Resolve-Path 'Bank_Tasvir-b7dd190b04ca1f5f4a42b1b19fbb048b0a2c98f8/tests').Path
+          Set-Location 'Bank_Tasvir-windows-v1.2.4-r2/BankTasvir'
+          & .\runtime\python.exe -I -B -u (Join-Path $tests 'windows_projects.py')
+          if ($LASTEXITCODE -ne 0) { throw 'Failed windows_projects.py' }
+      - name: Check workshop, tiles and original files with the bundled runtime
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PROJ_NETWORK = 'OFF'
+          $env:BANK_SOFTWARE = '1'
+          $env:ATLAS_FRESH_RUNNER = '${{ runner.environment }}'
+          $tests = (Resolve-Path 'Bank_Tasvir-b7dd190b04ca1f5f4a42b1b19fbb048b0a2c98f8/tests').Path
+          Set-Location 'Bank_Tasvir-windows-v1.2.4-r2/BankTasvir'
+          & .\runtime\python.exe -I -B -u (Join-Path $tests 'windows_workshop.py')
+          if ($LASTEXITCODE -ne 0) { throw 'Failed windows_workshop.py' }
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    steps:
+      - name: Verify the exact code, existing release, Windows branch and SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote='https://github.com/davidkordmir-source/Bank_Tasvir.git'
+          git ls-remote --heads --tags "$remote" > remote-refs.txt
+          test "$(awk '$2=="refs/heads/fix/project-identity-v1.2.4"{print $1}' remote-refs.txt)" = "b7dd190b04ca1f5f4a42b1b19fbb048b0a2c98f8"
+          test "$(awk '$2=="refs/heads/windows-v1.2.4-r2"{print $1}' remote-refs.txt)" = "11620c5e6e2f7044192873394d25dcafbd629c43"
+          test "$(awk '$2=="refs/tags/v1.2.4"{print $1}' remote-refs.txt)" = "847ec038b8f4abfe65e280be7857a47650a38173"
+          test -z "$(awk '$2=="refs/tags/v1.2.5"{print $1}' remote-refs.txt)"
+          curl -fsSL --retry 3 -o BankTasvir-v1.2.4-Windows-x64-r2.zip "https://github.com/davidkordmir-source/Bank_Tasvir/archive/refs/heads/windows-v1.2.4-r2.zip"
+          echo "fd43a6a9cec9f345eb7b2460d18ab125d63fbcc3cc27be76403e3b3290bf0bfd  BankTasvir-v1.2.4-Windows-x64-r2.zip" | sha256sum --check
+          cat > notes.md <<'BANK_NOTES'
+          ## بانک تصویر 1.2.4 · بستهٔ اصلاح‌شدهٔ ویندوز x64
+          
+          **[دانلود مستقیم بستهٔ کامل نصب و اجرای قابل‌حمل r2](https://github.com/davidkordmir-source/Bank_Tasvir/releases/download/v1.2.4/BankTasvir-v1.2.4-Windows-x64-r2.zip)** · [کد اصلاح‌شده](https://github.com/davidkordmir-source/Bank_Tasvir/archive/b7dd190b04ca1f5f4a42b1b19fbb048b0a2c98f8.zip) · [راهنما و تصاویر](https://github.com/davidkordmir-source/Bank_Tasvir/blob/b7dd190b04ca1f5f4a42b1b19fbb048b0a2c98f8/docs/archive-1.2.4/README.md)
+          
+          فایل `BankTasvir-v1.2.4-Windows-x64-r2.zip` را بگیرید. شمارهٔ نسخه همچنان ۱٫۲٫۴ است. برای نصب، ZIP را کامل در پوشه‌ای تازه استخراج و `Setup-BankTasvir.exe` را اجرا کنید. برای اجرای قابل‌حمل `BankTasvir.exe` را باز کنید. اگر همین نسخه را پیش‌تر نصب کرده‌اید، از `%LOCALAPPDATA%\BankTasvir` پشتیبان بگیرید و نصب قبلی را پیش از نصب مجدد حذف کنید. می‌توانید بدون حذف نسخهٔ قبلی از پوشهٔ قابل‌حمل تازه استفاده کنید.
+          
+          ```text
+          SHA-256  fd43a6a9cec9f345eb7b2460d18ab125d63fbcc3cc27be76403e3b3290bf0bfd
+          ```
+          
+          در فایل اولیهٔ ویندوز، دریافت دو زمان متفاوت از ویندوز برای یک فایل یکسان ممکن بود ذخیره یا بررسی پروژه را متوقف کند. اصلاح r2 شناسه و مشخصات فایل را پیش و پس از خواندن با دو بررسی زمانی مستقل کنترل می‌کند. در مرورگر نیز آخرین نمای درخواستی کاربر پس از پایان خواندن ظاهر می‌شود. هیچ فرمان ذخیره یا پردازشی دوباره اجرا نمی‌شود.
+          
+          - **مدیر پروژه‌ها** با `Ctrl+Shift+P` در دسکتاپ و «پروژه‌ها» در مرورگر باز می‌شود. تصویرهای منتخب، یادداشت‌ها، لایه‌ها، تنظیمات و خروجی‌ها را ذخیره کنید و با پروندهٔ سبک یا همراه عکس‌های انتخابی انتقال دهید. ورود با پیش‌نمایش، تأیید و اتصال دوبارهٔ منابع هم‌هش انجام می‌شود.
+          - **شناسنامه پردازش تصاویر** با `Ctrl+Shift+H` یا از کارگاه مرورگر باز می‌شود. زمان، ابزار، تنظیمات، وضعیت، هش و گزارش موجود را ببینید. تکرار تنظیمات با تأیید کاربر فقط فرم را آماده می‌کند. ثبت از زمان ارتقا شروع می‌شود.
+          
+          ۲۴۰ آزمون خودکار، ۴۰ اجرای رابط و مقیاس نمایش و مقایسهٔ تک‌تک ۲٬۹۴۹ فایل ZIP گذشت. روی ویندوز x64 در GitHub Actions، نصب و حذف بی‌صدا، حفظ نمایه، اجرای نسخهٔ نصب‌شده و قابل‌حمل، ساخت و بازگشایی پروژه، ثبت شناسنامه و پیوند خروجی، انتقال، پیش‌نمایش و اتصال دوباره در نمایهٔ دوم آزموده شدند. نصب تعاملی روی رایانهٔ شخصی، درایور اختیاری ECW و شتاب‌دهی سخت‌افزاری بررسی نشده‌اند.
+          
+          شاخه و برچسب اولیه برای حفظ تاریخچه دست‌نخورده‌اند. فایل قدیمی بدون پسوند `-r2` و دو پیوند خودکار Source code مربوط به ساخت اول‌اند. برای استفاده و ساخت از لینک‌های اصلاح‌شدهٔ بالا استفاده کنید.
+          
+          [تغییرات کد](https://github.com/davidkordmir-source/Bank_Tasvir/commit/b7dd190b04ca1f5f4a42b1b19fbb048b0a2c98f8) · [محتوای بسته](https://github.com/davidkordmir-source/Bank_Tasvir/commit/11620c5e6e2f7044192873394d25dcafbd629c43) · [شاخهٔ ویندوز](https://github.com/davidkordmir-source/Bank_Tasvir/archive/refs/heads/windows-v1.2.4-r2.zip)
+          BANK_NOTES
+      - name: Add the verified r2 asset and a correction notice, retaining the original release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=davidkordmir-source/Bank_Tasvir
+          test "$(gh api repos/$repo/releases/latest --jq .tag_name)" = "v1.2.4"
+          gh api repos/$repo/releases/tags/v1.2.4 > previous.json
+          python3 - <<'CHECK_ORIGINAL'
+          import hashlib, json
+          from pathlib import Path
+          j=json.loads(Path("previous.json").read_text())
+          assert j["id"]==501149093 and j["tag_name"]=="v1.2.4" and not j["draft"]
+          assert j["target_commitish"]=="847ec038b8f4abfe65e280be7857a47650a38173"
+          assert any(a["id"]==959572423 and a["digest"]=="sha256:e75c55b264e24d772ed797cdc03806e97f969920dc0cd7acee76533057f571e8" for a in j["assets"])
+          assert not j["immutable"] and len(j["assets"])==1
+          assert hashlib.sha256(j["body"].encode()).hexdigest()=="bbf3f7390d37a1b680b3654f97dcc739378846d55088ee630cb8a7e47832a8c8"
+          with Path("notes.md").open("a") as out:
+              out.write("\n<details>\n<summary>سوابق ساخت اولیه برای بایگانی</summary>\n\n"+j["body"]+"\n</details>\n")
+          CHECK_ORIGINAL
+          gh release upload v1.2.4 "BankTasvir-v1.2.4-Windows-x64-r2.zip" --repo "$repo"
+          test "$(gh api repos/$repo/releases/tags/v1.2.4 --jq '.assets[] | select(.name=="BankTasvir-v1.2.4-Windows-x64-r2.zip") | .digest')" = "sha256:fd43a6a9cec9f345eb7b2460d18ab125d63fbcc3cc27be76403e3b3290bf0bfd"
+          gh release edit v1.2.4 --repo "$repo" --notes-file notes.md
