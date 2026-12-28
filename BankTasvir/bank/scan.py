@@ -123,6 +123,7 @@ def differences(db, root_id, files, stop, retry, warning, updates, temp):
         CREATE TABLE versions(t,n,hits,PRIMARY KEY(t,n)) WITHOUT ROWID;
         CREATE TABLE returning_files(path,k,id,absent,error,file_key);
         CREATE TABLE identities(path,k,id);
+        CREATE TABLE occupied(owner INTEGER UNIQUE,path,t,n,k,PRIMARY KEY(t,n,k)) WITHOUT ROWID;
     """)
     missing = set()
     candidates = False
@@ -150,6 +151,18 @@ def differences(db, root_id, files, stop, retry, warning, updates, temp):
             if not old["absent"]:
                 missing.add(old["id"])
             continue
+        if not same and not old["absent"] and old["file_key"]:
+            # A replacement can be another known file under a different name.
+            # Windows directory entries often omit IDs outside a deep scan.
+            if os.name=="nt" and not info[2]:
+                try:
+                    info = signature(os.stat(path,follow_symlinks=False))
+                except OSError as exc:
+                    warning = str(exc)
+                    continue
+            if info[2] and info[2]!=old["file_key"]:
+                temp.execute("""INSERT INTO occupied VALUES(?,?,?,?,?)
+                              ON CONFLICT(t,n,k) DO UPDATE SET owner=NULL""",(old["id"],path,*info))
         complete = old["manual"] or old["date_source"] and old["current"]
         if not same or not complete or (retry and not old["width"]):
             updates[path] = info
@@ -220,6 +233,52 @@ def differences(db, root_id, files, stop, retry, warning, updates, temp):
             yield item["path"],(None,None,item["k"]),item
 
     return matched(), missing, skipped, errors, warning
+
+
+def rotations(db, temp, updates, stamp, stop):
+    """Exchange paths atomically only for closed cycles of unique, unchanged files.
+
+    A filename swap leaves no *new* path. Ordinary path upserts in this case
+    would attach pins, reviews and annotations to the wrong images. Walk the
+    one-to-one links on the scratch database so memory stays bounded.
+    """
+    temp.execute("CREATE TABLE rotation(id INTEGER PRIMARY KEY,path,error)")
+    while first := temp.execute("SELECT owner FROM occupied WHERE owner IS NOT NULL LIMIT 1").fetchone():
+        if stop.is_set():
+            return
+        start = owner = first[0]
+        temp.execute("DELETE FROM rotation")
+        while target := temp.execute("DELETE FROM occupied WHERE owner=? RETURNING path,t,n,k",(owner,)).fetchone():
+            if stop.is_set():
+                return
+            source = temp.execute("""SELECT id,error FROM old WHERE t=? AND n=? AND k=? AND absent=0
+                                      AND id IS NOT NULL AND NOT EXISTS
+                                      (SELECT 1 FROM potential p WHERE p.t=old.t AND p.n=old.n AND p.k=old.k)""",
+                                  target[1:]).fetchone()
+            if not source:
+                break
+            owner = source["id"]
+            temp.execute("INSERT INTO rotation VALUES(?,?,?)",(owner,target["path"],source["error"]))
+            if owner==start:
+                # The placeholders only exist inside this transaction and
+                # cannot collide with an absolute path. No files are renamed.
+                db.execute("SAVEPOINT exchange_paths")
+                try:
+                    db.executemany("UPDATE images SET path=':exchange:'||id WHERE id=?",
+                                   temp.execute("SELECT id FROM rotation"))
+                    for identifier,path in temp.execute("SELECT id,path FROM rotation"):
+                        if stop.is_set():
+                            raise InterruptedError
+                        db.execute("UPDATE images SET path=?,name=?,seen=? WHERE id=?",
+                                   (path,os.path.basename(path),stamp,identifier))
+                        updates.pop(path)
+                except BaseException:
+                    db.execute("ROLLBACK TO exchange_paths")
+                    raise
+                finally:
+                    db.execute("RELEASE exchange_paths")
+                yield temp.execute("SELECT count(*),sum(error) FROM rotation").fetchone()
+                break
 
 
 def apply_batch(db, moved, changed, stamp, checkpoint=None):
@@ -588,6 +647,21 @@ class Scanner:
                 dirty = True
                 self.notify()
 
+        if warning:
+            # An unseen path may complete a move. Defer replacement of known
+            # identities until the next successful inventory.
+            for (path,) in temp.execute("SELECT path FROM occupied"):
+                if stop.is_set():
+                    return set(),""
+                updates.pop(path)
+        else:
+            for moved, failed in rotations(db,temp,updates,stamp,stop):
+                scanned += moved
+                errors += failed
+                dirty = True
+                self.notify()
+        if stop.is_set():
+            return set(),""
         incoming = chain(updates.items(),files.items())
         count = len(updates)+len(files)
         status = dict(total=scanned+count,completed=scanned,skipped=skipped,errors=errors,warning=warning)

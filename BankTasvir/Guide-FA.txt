@@ -1,16 +1,23 @@
 ﻿# بانک تصویر
 
-## نسخهٔ ۰٫۱۸٫۰ برای ویندوز x64
+## نسخهٔ ۰٫۱۸٫۱ برای ویندوز x64
 
-[دانلود مستقیم نصب‌کننده و نسخهٔ قابل‌حمل](https://github.com/davidkordmir-source/Bank_Tasvir/archive/refs/heads/windows-v0.18.0.zip) · [مشخصات انتشار و SHA-256](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.18.0) · [نسخهٔ ۰٫۱۷٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.17.0) · [نسخهٔ ۰٫۱۶٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.16.0) · [نسخهٔ ۰٫۱۵٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.15.0) · [نسخهٔ ۰٫۱۴٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.14.0) · [نسخهٔ ۰٫۱۳٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.13.0) · [نسخهٔ ۰٫۱۲٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.12.0)
+[دانلود مستقیم نصب‌کننده و نسخهٔ قابل‌حمل](https://github.com/davidkordmir-source/Bank_Tasvir/archive/refs/heads/windows-v0.18.1.zip) · [مشخصات انتشار و SHA-256](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.18.1) · [نسخهٔ ۰٫۱۸٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.18.0) · [نسخهٔ ۰٫۱۷٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.17.0) · [نسخهٔ ۰٫۱۶٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.16.0) · [نسخهٔ ۰٫۱۵٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.15.0) · [نسخهٔ ۰٫۱۴٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.14.0) · [نسخهٔ ۰٫۱۳٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.13.0) · [نسخهٔ ۰٫۱۲٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.12.0)
 
 بانک تصویر برای جست‌وجوی مکانی، نمایش و تحلیل تصاویر ماهواره‌ای زمین‌مرجع است. پیش از ارتقا، برنامه و نسخهٔ کلاسیک را ببندید و از پوشهٔ محلی `%LOCALAPPDATA%\BankTasvir` نسخهٔ پشتیبان بگیرید. هر بار یکی از دو رابط را اجرا کنید.
+
+### اصلاحات ۰٫۱۸٫۱
+
+- در دسکتاپ و مرورگر محلی، چرخ ماوس یا پیمایش ترک‌پد روی فیلد عددی، تنظیم تاریخ، لغزنده و فهرست بسته دیگر مقدار پارامتر را عوض نمی‌کند، حتی وقتی کنترل فعال است. حرکت به پنل قابل پیمایش منتقل می‌شود. برای تغییر مقدار از دکمه‌ها، تایپ، کلیدهای جهت یا کشیدن استفاده کنید. پیمایش فهرست باز و زوم روی خود نقشه، کره و تصویر همچنان فعال است.
+- اگر نام چند فایل در یک پوشه با هم جابه‌جا شود، با وجود شناسهٔ یکتای پایدار و تغییر نکردن اندازه و زمان ویرایش، علاقه‌مندی، یادداشت و وضعیت بازبینی با تصویر مرتبط می‌مانند. روی اشتراک‌های فاقد شناسهٔ قابل اعتماد نمی‌توان این جابه‌جایی را با اطمینان تشخیص داد. این اصلاح داده‌های اشتباه نسخهٔ قبلی را به‌طور خودکار بازسازی نمی‌کند.
+- ناقص بودن گزارش آخرین بازیابی، باز شدن کاتالوگ سالم را متوقف نمی‌کند. نسخهٔ پشتیبان شامل دو ریشهٔ تو‌در‌تو برای بازیابی رد می‌شود.
+- ابزار نقشه در برش و بازفرافکنی، ماسک داده را همراه با آلفا و NoData بررسی می‌کند. واحدهای باندها در GeoTIFF نگه داشته می‌شوند. اگر پیش‌تر از تصویری با ماسک و آلفا یا NoData هم‌زمان خروجی گرفته‌اید، پوشش آن را بازبینی کنید و در صورت نیاز خروجی تازه بسازید. مساحت چندضلعی با ضلع پایانی متقاطع گزارش نمی‌شود.
 
 ### نصب و شروع کار
 
 ۱. تمام ZIP را با Extract All در مسیری کوتاه مانند `D:\BT` استخراج کنید. وارد پوشهٔ **BankTasvir** شوید. فایل‌های این پوشه را کنار هم نگه دارید.
 
-۲. برای نصب، **Setup-BankTasvir.exe** را اجرا کنید. نصب‌کننده فقط برای حساب فعلی، بدون دانلود یا درخواست دسترسی مدیر، برنامه را در `%LOCALAPPDATA%\Programs\BankTasvir\0.18.0` قرار می‌دهد. فایل‌های مورد نیاز کنار نصب‌کننده هستند. برای استخراج و نصب، جدا از فایل ZIP و فضای کاتالوگ، حدود ۱٫۵ گیگابایت فضای خالی در نظر بگیرید.
+۲. برای نصب، **Setup-BankTasvir.exe** را اجرا کنید. نصب‌کننده فقط برای حساب فعلی، بدون دانلود یا درخواست دسترسی مدیر، برنامه را در `%LOCALAPPDATA%\Programs\BankTasvir\0.18.1` قرار می‌دهد. فایل‌های مورد نیاز کنار نصب‌کننده هستند. برای استخراج و نصب، جدا از فایل ZIP و فضای کاتالوگ، حدود ۱٫۵ گیگابایت فضای خالی در نظر بگیرید.
 
 ۳. از روی دسکتاپ یا منوی شروع **Bank Tasvir** را باز کنید. برای اجرای قابل‌حمل مستقیماً **BankTasvir.exe** را باز کنید. هر دو از کاتالوگ محلی و تنظیمات نسخهٔ قبل استفاده می‌کنند. حذف نصب از تنظیمات برنامه‌های ویندوز، کاتالوگ، تصاویر و تنظیمات شخصی را نگه می‌دارد. نسخهٔ قابل‌حمل قبلی مستقل می‌ماند.
 
@@ -385,7 +392,7 @@ python tools/package_windows.py --split-map --installer
 گزینهٔ `--split-map` برای بستهٔ کامل با نقشهٔ ۶۴ مِبی‌بایتی در هر بخش است. برای ساخت نسخهٔ سبک یا قراردادن TIFF یکپارچه این گزینه را حذف کنید. پس از ساخت، ZIP و فایل SHA-256 کنار آن در پوشهٔ `build` قرار می‌گیرند. نام فایل ZIP تولیدشده در گیت‌هاب و مقدار هش آن با خروجی محلی ساخت متفاوت است. برای بررسی یکپارچگی بستهٔ ساخت محلی در PowerShell، خروجی دستور زیر را با مقدار فایل `.sha256` مقایسه کنید.
 
 ```powershell
-Get-FileHash .\BankTasvir-v0.18.0-Windows-x64.zip -Algorithm SHA256
+Get-FileHash .\BankTasvir-v0.18.1-Windows-x64.zip -Algorithm SHA256
 ```
 
 ## داده‌های محلی
