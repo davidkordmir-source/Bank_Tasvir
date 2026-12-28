@@ -1,0 +1,192 @@
+name: Verify Windows project storage and source fingerprints on synthetic images
+on:
+  push:
+    branches: ["verify/project-storage-v1.2.5"]
+permissions: {}
+concurrency: bank-tasvir-verify-project-v1.2.5
+jobs:
+  verify:
+    if: github.repository == 'davidkordmir-source/Bank_Tasvir'
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - name: Fetch and verify the complete x64 distribution
+        id: distribution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          curl.exe -fsSL --retry 3 -o package.zip "https://github.com/davidkordmir-source/Bank_Tasvir/archive/refs/heads/windows-v1.2.5.zip"
+          if ($LASTEXITCODE -ne 0) { throw "Download failed" }
+          if ((Get-FileHash package.zip -Algorithm SHA256).Hash -ne '510f28540ea12f17e76e3df95ad03b1a1eb1c12d1cab79a722868e224514bad0') { throw 'Checksum mismatch' }
+          curl.exe -fsSL --retry 3 -o source.zip "https://github.com/davidkordmir-source/Bank_Tasvir/archive/4f2527f2cdeb899e807eeebc28676e34a11a20b1.zip"
+          if ($LASTEXITCODE -ne 0) { throw "Test source download failed" }
+          tar.exe -xf package.zip
+          if ($LASTEXITCODE -ne 0) { throw "Package extraction failed" }
+          tar.exe -xf source.zip "Bank_Tasvir-4f2527f2cdeb899e807eeebc28676e34a11a20b1/tests"
+          if ($LASTEXITCODE -ne 0) { throw "Test extraction failed" }
+      - name: Inspect resource identity and project save through the shipped Qt interface
+        timeout-minutes: 5
+        if: ${{ !cancelled() && steps.distribution.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PROJ_NETWORK = 'OFF'
+          $env:BANK_SOFTWARE = '1'
+          $tests = (Resolve-Path 'Bank_Tasvir-4f2527f2cdeb899e807eeebc28676e34a11a20b1/tests').Path
+          Set-Location 'Bank_Tasvir-windows-v1.2.5/BankTasvir'
+          $env:ATLAS_FRESH_RUNNER = '${{ runner.environment }}'
+          @'
+          r"""Smoke test the bundled Atlas Dream widgets with the shipped Windows Python.
+          
+          Run from the extracted BankTasvir folder on a disposable Windows x64 machine.
+          runtime\python.exe -I -B path\to\tests\windows_atlas.py
+          """
+          from pathlib import Path
+          import sys
+          import tempfile
+          from unittest.mock import patch
+          
+          sys.path.insert(0,str(Path(__file__).resolve().parent))
+          from windows_workshop import QApplication, Window, fields, digest, style, wait, ROOT
+          from bank.atlas_dream import DESIGN, defaults
+          from bank.native_dream import Appearance, Palette
+          from bank.native_gallery import ICONS
+          from PySide6.QtCore import Qt, QSettings
+          from PySide6.QtSvg import QSvgRenderer
+          
+          
+          def exercise(base):
+              src=base/"نمونه"
+              src.mkdir()
+              original=fields(src/"بهار.tif")
+              before=digest(original)
+              # Compare independent path and open-handle information without logging paths.
+              from bank import projects
+              from threading import Event
+              import os
+              with original.open("rb") as f:
+                  path_info=original.stat()
+                  handle_info=os.fstat(f.fileno())
+                  attrs=("st_dev","st_ino","st_size","st_mtime_ns","st_ctime_ns","st_nlink")
+                  print("Input metadata differences",[a for a in attrs if getattr(path_info,a)!=getattr(handle_info,a)],flush=True)
+                  for a in attrs:
+                      print(a,"path bits",getattr(path_info,a).bit_length(),"handle bits",getattr(handle_info,a).bit_length(),
+                            "low 32 match",(getattr(path_info,a)&0xffffffff)==(getattr(handle_info,a)&0xffffffff),
+                            "time delta ns",getattr(path_info,a)-getattr(handle_info,a) if a.endswith("_ns") else 0,flush=True)
+                  other=os.fstat(f.fileno())
+                  print("Stable path stat",path_info==original.stat(),"stable fstat",handle_info==other,flush=True)
+              try:
+                  assert projects.read_hash(original,Event())==before
+                  print("PASS project fingerprint from open file",flush=True)
+              except Exception as exc:
+                  print("FAIL fingerprint",type(exc).__name__,repr(exc),flush=True)
+                  import traceback
+                  traceback.print_exc()
+              prior=QSettings(str(base/"workspace.ini"),QSettings.IniFormat)
+              prior.setValue("theme","ice")
+              prior.setValue("reducedMotion",True)
+              prior.sync()
+              assert (ROOT/"bank"/"data"/"atlas-dream.json").is_file()
+              for icon in DESIGN["icons"]:
+                  assert QSvgRenderer(ICONS[icon].encode()).isValid(),icon
+          
+              def settings():
+                  w.theme_btn.click()
+                  wait(lambda:isinstance(w.commands.dialog,Appearance),"settings")
+                  return w.commands.dialog
+          
+              print("Creating Qt window",flush=True)
+              w=Window(base)
+              try:
+                  w.show()
+                  assert w.theme.key=="ice" and w.map.reduced_motion
+                  w.scan(str(src))
+                  wait(lambda:w.map.base and len(w.items)==1 and not w.poll.isActive(),"map+index")
+                  print("PASS window, theme, map and catalog",flush=True)
+                  w.film.click()
+                  w.archive_btn.click()
+                  wait(lambda:w.gallery.isVisible() and len(w.gallery.cache)==1,"gallery")
+                  for key in DESIGN["themes"]:
+                      d=settings()
+                      d.themes[key].click()
+                      d.save.click()
+                      wait(lambda:w.commands.dialog is None and w.theme.key==key,"theme")
+                      for width,height in ((800,455),(1280,720)):
+                          w.resize(width,height)
+                          QApplication.processEvents()
+                          assert not w.modes.geometry().intersects(w.offline.geometry())
+                          assert not w.modes.geometry().intersects(w.brand.geometry())
+                          assert all(x.isVisible() for x in (w.projects_btn,w.ortho_btn,w.resolution_btn,w.quick_btn))
+                      assert not w.grab().isNull()
+                      print("PASS rendering",key,flush=True)
+                  w.quick_btn.click()
+                  wait(lambda:isinstance(w.commands.dialog,Palette),"palette")
+                  d=w.commands.dialog
+                  d.query.setText("مدير پروژه")
+                  assert d.list.currentItem().data(Qt.UserRole)=="projects"
+                  d.execute()
+                  wait(lambda:w.projects_dialog and not w.projects_dialog.busy,"projects")
+                  print("PASS palette, projects dialog",flush=True)
+                  p=w.projects_dialog
+                  import traceback
+                  manager=p.manager
+                  execute=manager.request
+                  def observed(body,*args,**kwargs):
+                      try:
+                          return execute(body,*args,**kwargs)
+                      except Exception:
+                          traceback.print_exc()
+                          raise
+                  manager.request=observed
+                  p.title.setText("بهار")
+                  p.current_btn.click()
+                  assert p.items.count()==1,p.status.text()
+                  assert p.save_btn.isEnabled(),p.status.text()
+                  p.save_btn.click()
+                  wait(lambda:not p.busy,"save project")
+                  assert p.document and p.document.get("revision")==1,p.status.text()
+                  print("PASS saved project revision",p.document["revision"],flush=True)
+                  p.close()
+                  print("Project closed",flush=True)
+                  w.focus_btn.click()
+                  wait(lambda:w.focusing and w.focus_back.isVisible(),"focus")
+                  w.focus_back.click()
+                  assert not w.focusing and w.gallery.isVisible()
+                  print("PASS focus",flush=True)
+                  d=settings()
+                  d.pages.setCurrentIndex(1)
+                  d.list.setCurrentRow(list(defaults("native")).index("projects"))
+                  d.capture.setText("Ctrl+K")
+                  d.assign.click()
+                  assert "تداخل" in d.message.text() and not d.draft
+                  d.capture.setText("Ctrl+Shift+Y")
+                  d.assign.click()
+                  d.economy.setChecked(True)
+                  d.save.click()
+                  wait(lambda:w.commands.dialog is None,"save preferences")
+                  w.close()
+                  QApplication.processEvents()
+                  w=Window(base)
+                  assert w.theme.key=="ice" and w.map.reduced_motion and w.economy
+                  assert w.commands.keys["projects"]=="Ctrl+Shift+Y"
+                  assert w.commands.shortcuts["projects"].key().toString()=="Ctrl+Shift+Y"
+                  assert before==digest(original)
+                  print("PASS Windows Atlas Dream: three themes, compact header, filmstrip, icons, Persian palette, "
+                        "project save, focus, reduced motion, shortcut conflicts, persistence and input hashes",flush=True)
+              finally:
+                  if w.projects_dialog:
+                      w.projects_dialog.dirty=False  # never wait on a confirmation after a failed test
+                  w.close()
+                  QApplication.processEvents()
+          
+          
+          if __name__=="__main__":
+              app=QApplication([])
+              app.setQuitOnLastWindowClosed(False)
+              style(app)
+              with tempfile.TemporaryDirectory() as tmp, patch("socket.socket.connect",side_effect=AssertionError("network")) as net:
+                  exercise(Path(tmp))
+                  net.assert_not_called()
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $tests 'check_project.py')
+          & .\runtime\python.exe -I -B -u (Join-Path $tests 'check_project.py')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows project test failed' }
