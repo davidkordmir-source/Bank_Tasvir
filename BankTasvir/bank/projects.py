@@ -17,6 +17,7 @@ import time
 from . import batch, calculator, catalog, facets, project_file as manifest, provenance, studio
 from .safety import _companions, directory, regular_file, IMAGE_EXTENSIONS
 
+WINDOWS = os.name == "nt"
 BAD = manifest.BAD
 STALE = "پروژه در پنجرهٔ دیگری تغییر کرده است. آن را دوباره باز کنید."
 MISSING = "تصویر فعال در دسترس نیست یا تغییر کرده است. پوشه و همگام‌سازی را بررسی کنید."
@@ -36,12 +37,25 @@ def signature(row, stamps=()):
     return hashlib.sha256(json.dumps([row[k] for k in ("path", "file_key", "mtime", "size", "root_id")] + [stamps]).encode()).hexdigest()
 
 
+def _file_identity(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _unchanged(before, after):
+    return _file_identity(before) == _file_identity(after) and before.st_ctime_ns == after.st_ctime_ns
+
+
 def read_hash(path, stop, target=None):
     info = path.stat()
     digest = hashlib.sha256()
     with path.open("rb") as src:
-        same = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
-        if same(info) != same(os.fstat(src.fileno())):
+        opened = os.fstat(src.fileno())
+        # Windows stat and fstat may report different ctimes for the same
+        # unchanged file. Compare each clock to itself across the read. Only
+        # accept that difference with matching device, file ID, size and mtime.
+        if _file_identity(info) != _file_identity(opened):
+            raise ValueError(MISSING)
+        if info.st_ctime_ns != opened.st_ctime_ns and not (WINDOWS and info.st_ino):
             raise ValueError(MISSING)
         left = info.st_size
         while left:
@@ -54,7 +68,7 @@ def read_hash(path, stop, target=None):
                 target.write(chunk)
             digest.update(chunk)
             left -= len(chunk)
-        if same(info) != same(os.fstat(src.fileno())) or same(info) != same(path.stat()):
+        if not _unchanged(opened, os.fstat(src.fileno())) or not _unchanged(info, path.stat()):
             raise ValueError(MISSING)
     return digest.hexdigest()
 
