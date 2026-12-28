@@ -297,6 +297,8 @@ class Scanner:
         self.batch = batch.Queue(self.database)
         self.tracking = {}
         self.maintenance = recovery.Maintenance(self)
+        from .orthophoto import Service
+        self.ortho = Service(self)
 
     def track(self,identifier,**values):
         with self.lock:
@@ -374,6 +376,7 @@ class Scanner:
                 cancel.set()
             self.stop.set()
             threads = [*self.watchers.values(), self.worker, self.duplicates.thread]
+        self.ortho.close()
         self.batch.close()
         self.maintenance.close()
         deadline = time.monotonic() + 1

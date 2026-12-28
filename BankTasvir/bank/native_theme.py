@@ -114,6 +114,10 @@ def apply(app, c):
     QTableWidget,QListWidget,QScrollArea {{background:transparent;border:none;outline:none}}
     QTableWidget {{selection-background-color:transparent}}
     QListWidget::item:selected {{background:{c.selected}}}
+    QListWidget#orthoSources::item:selected {{color:{c.ink};background:{c.selected};border-radius:5px}}
+    QDialog#orthophoto QCheckBox::indicator {{border:1px solid {c.muted};border-radius:3px;width:14px;height:14px}}
+    QDialog#orthophoto QCheckBox::indicator:checked {{background:{c.selected};border-color:{c.accent}}}
+    QDialog#orthophoto QCheckBox:focus {{color:{c.accent}}}
     QScrollBar:vertical,QScrollBar:horizontal {{background:transparent;border:0;width:8px;height:8px}}
     QScrollBar::handle {{background:{c.line};border-radius:3px;min-width:32px;min-height:32px}}
     QScrollBar::handle:hover {{background:{c.accent}}}
