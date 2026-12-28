@@ -3,14 +3,17 @@
 import math
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QSize, Qt, QTimer
-from PySide6.QtGui import QFont, QFontDatabase, QPainter, QShortcut
+from PySide6.QtCore import QEvent, QObject, QSettings, QSize, Qt, QTimer
+from PySide6.QtGui import QFont, QFontDatabase, QPainter, QShortcut, QWheelEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QAbstractScrollArea,
+    QAbstractSpinBox,
     QApplication,
     QButtonGroup,
     QCheckBox,
     QComboBox,
+    QDial,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -20,6 +23,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSlider,
     QStackedWidget,
     QTableWidget,
     QToolButton,
@@ -110,7 +114,54 @@ def flexible(widget):
     return widget
 
 
+class ParameterWheel(QObject):
+    """Scroll the enclosing form, never edit a value or zoom a map underneath it."""
+
+    def eventFilter(self, widget, event):
+        if event.type() != QEvent.Wheel:
+            return False
+        if isinstance(widget, QLineEdit):
+            widget = widget.parentWidget()  # spin editor or editable combo
+        if not isinstance(widget, (QAbstractSpinBox, QComboBox, QSlider, QDial)):
+            # A combo popup's item view and scrollbars keep native navigation.
+            return False
+
+        event.accept()
+        # Ignoring the wheel would bubble through non-scrollable overlays to
+        # the map. Stop at a window boundary, including floating dialogs.
+        while not widget.isWindow():
+            widget = widget.parentWidget()
+            if not isinstance(widget, QAbstractScrollArea):
+                continue
+            if event.angleDelta().isNull() and not event.pixelDelta().isNull():
+                # Qt 6 scrollbars use angleDelta, which some trackpads omit.
+                delta = event.pixelDelta()
+                if abs(delta.x()) > abs(delta.y()):
+                    bar = widget.horizontalScrollBar()
+                    step = -delta.x() if widget.isRightToLeft() else delta.x()
+                else:
+                    bar, step = widget.verticalScrollBar(), delta.y()
+                old = bar.value()
+                if bar.isEnabled():
+                    bar.setValue(old - step)
+                if bar.value() != old:
+                    break
+            else:
+                view = widget.viewport()
+                pos = event.globalPosition()
+                wheel = QWheelEvent(view.mapFromGlobal(pos), pos, event.pixelDelta(),
+                                    event.angleDelta(), event.buttons(), event.modifiers(),
+                                    event.phase(), event.inverted(), event.source(), event.pointingDevice())
+                QApplication.sendEvent(view, wheel)
+                if wheel.isAccepted():
+                    break
+        return True
+
+
 def style(app):
+    if not hasattr(app, "parameter_wheel"):
+        app.parameter_wheel = ParameterWheel(app)
+        app.installEventFilter(app.parameter_wheel)
     app.setLayoutDirection(Qt.RightToLeft)
     app.setStyle("Fusion")
     font_id = QFontDatabase.addApplicationFont(str(DATA / "Vazirmatn.ttf"))

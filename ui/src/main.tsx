@@ -19,6 +19,7 @@ import {Studio} from './Studio';
 import {GlobeDialog} from './Globe';
 import {Workbench} from './Workbench';
 import {Coordinate, Coordinates} from './Coordinates';
+import {parameterWheel} from './parameterWheel';
 
 const flags = import.meta.glob('../../node_modules/flag-icons/flags/4x3/*.svg', {eager:true, import:'default', query:'?url'});
 
@@ -515,4 +516,8 @@ function App() {
   </div>;
 }
 
-createRoot(document.getElementById('root')!).render(<App/>);
+// React delegates wheel events passively. Use one cancellable listener for
+// all forms, including dialogs opened later, and leave the canvases alone.
+const root=document.getElementById('root')!;
+root.addEventListener('wheel',parameterWheel,{capture:true,passive:false});
+createRoot(root).render(<App/>);

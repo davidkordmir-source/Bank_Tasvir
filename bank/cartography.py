@@ -7,6 +7,7 @@ import math
 
 import numpy as np
 from PIL import Image
+from rasterio import Env
 from rasterio.enums import ColorInterp, Resampling
 from rasterio.io import MemoryFile
 from rasterio.transform import from_bounds
@@ -50,7 +51,9 @@ def measure(points):
         if max(x for x,_ in coords)-min(x for x,_ in coords)>180:
             raise ValueError(BAD)
         poly = shapely.Polygon(coords)
-        if not poly.is_valid and not shapely.LineString(coords).is_simple:
+        # A simple open line may still cross its own closing edge.
+        # Retain the distance and zero area for a straight transect.
+        if not poly.is_valid and (not shapely.LineString(coords).is_simple or poly.convex_hull.area>0):
             raise ValueError("مرز محدوده نباید خود را قطع کند.")
         area = analysis.area(poly)*6371000**2
     return dict(length_m=length,area_m2=area)
@@ -127,19 +130,25 @@ def sample(item,layer,options):
             raise ValueError("جایگاه باند شفافیت پشتیبانی نمی‌شود.")
         # No source-size allocation. Warp into the requested output grid with
         # nearest-neighbour samples, including source validity and alpha.
-        with WarpedVRT(ds,**options,add_alpha=add_alpha,resampling=Resampling.nearest,
+        # GDAL otherwise lets nodata or a source alpha band shadow an explicit
+        # dataset mask. Warp opacity as an ordinary band, zero outside the
+        # source or its mask. Check declared nodata on the requested bands.
+        with WarpedVRT(ds,**options,add_alpha=add_alpha,src_alpha=-1,
+                       src_nodata=None,nodata=None,resampling=Resampling.nearest,
                        warp_mem_limit=48,tolerance=0.00001) as vrt:
             data = vrt.read(bands)
-            valid = vrt.read(vrt.count)>0
-        for a in data:
+            alpha = vrt.read(vrt.count)
+            valid = np.isfinite(alpha) & (alpha>0)
+        for a,band in zip(data,bands):
             valid &= np.isfinite(a)
-            if ds.nodata is not None:
-                valid &= a!=ds.nodata
+            if ds.nodatavals[band-1] is not None:
+                valid &= a!=ds.nodatavals[band-1]
         palette = ds.colormap(1) if bands==[1] and ds.colorinterp[0]==ColorInterp.palette else None
         meta = dict(nodata=ds.nodata,palette=palette,bands=bands,
                     scales=tuple(ds.scales[b-1] for b in bands),
                     offsets=tuple(ds.offsets[b-1] for b in bands),
-                    descriptions=tuple(ds.descriptions[b-1] for b in bands))
+                    descriptions=tuple(ds.descriptions[b-1] for b in bands),
+                    units=tuple(ds.units[b-1] for b in bands))
     checked_path(item)
     return data,valid,meta
 
@@ -253,13 +262,16 @@ def export(db,body):
         if not valid.any():
             raise ValueError("لایهٔ بالایی در محدودهٔ برش دادهٔ معتبری ندارد.")
         data[:,~valid] = meta["nodata"] if meta["nodata"] is not None else 0
-        with MemoryFile() as output:
+        with Env(GDAL_TIFF_INTERNAL_MASK=True), MemoryFile() as output:
             with output.open(driver="GTiff",count=len(data),dtype=data.dtype,nodata=meta["nodata"],
                              compress="deflate",tiled=True,**options) as dst:
                 dst.write(data)
                 dst.write_mask(valid)
                 dst.scales, dst.offsets = meta["scales"],meta["offsets"]
                 dst.descriptions = meta["descriptions"]
+                for index,unit in enumerate(meta["units"],1):
+                    if unit:
+                        dst.set_band_unit(index,unit)
                 if meta["palette"]:
                     dst.write_colormap(1,meta["palette"])
                 if item["acquired"]:

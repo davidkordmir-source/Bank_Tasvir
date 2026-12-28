@@ -65,7 +65,10 @@ def atomic_json(path, data):
 def read_json(path):
     try:
         with regular_file(path).open("rb") as f:
-            data = json.loads(f.read(4096))
+            encoded = f.read(4097)
+            if len(encoded)>4096:
+                raise ValueError(BAD)
+            data = json.loads(encoded)
             if not isinstance(data,dict):
                 raise ValueError(BAD)
             return data
@@ -179,11 +182,17 @@ def schema(db):
 def check_paths(db,update):
     """Validate path relationships lexically, without touching any restored share."""
     roots = {}
+    paths = set()
     for identifier,raw in db.execute("SELECT id,path FROM roots WHERE id!=0 ORDER BY id"):
         root = local_path(raw,allow_share=True)
-        if identifier<1 or root in roots.values():
+        if identifier<1 or root in paths:
             raise ValueError(BAD)
         roots[identifier] = root
+        paths.add(root)
+    # Enforce the same disjoint roots as Scanner.connect_many, regardless
+    # of insertion order or a source being paused in the snapshot.
+    if any(parent in paths for root in paths for parent in root.parents):
+        raise ValueError(BAD)
     # Apply the source index per root. Check containment in SQLite for the
     # common case, then use platform-aware rules for unusual/legacy spellings.
     for identifier,root in roots.items():
@@ -322,9 +331,18 @@ class Maintenance:
         self.thread = None
         self.job = dict(phase="idle",progress=0,action="",message="")
         status = self.database.parent/"last-restore.json"
-        if local_output(status).exists():
-            self.job.update(read_json(status))
-            self.job.update(action="restore",progress=100 if self.job["phase"]=="done" else 0)
+        # This is only a receipt. A damaged receipt must not block the
+        # workspace or trigger another restore of an otherwise sound catalog.
+        try:
+            if local_output(status).exists():
+                result = read_json(status)
+                if (result.get("phase") not in ("done","error") or
+                        not isinstance(result.get("message"),str)):
+                    raise ValueError(BAD)
+                self.job.update(action="restore",phase=result["phase"],message=result["message"],
+                                progress=100 if result["phase"]=="done" else 0)
+        except (OSError,ValueError,RecursionError):
+            self.job.update(phase="error",action="restore",message="گزارش آخرین بازیابی قابل خواندن نیست.")
 
     def state(self):
         with self.lock:
