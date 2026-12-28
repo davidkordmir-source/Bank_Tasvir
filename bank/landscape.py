@@ -109,7 +109,7 @@ def analyse(db,body,stop=None):
     items = []
     for i in ids:
         row = db.execute(f"SELECT * FROM images WHERE {studio.ACTIVE} AND id=?",(i,)).fetchone()
-        if not row or row["manual"] or row["geo_state"]!="native":
+        if not studio.facets.reliable(row):
             raise ValueError("موقعیت و شبکهٔ معتبر لازم است.")
         items.append(dict(row))
     if len(items)==2:

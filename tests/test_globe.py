@@ -12,7 +12,7 @@ import rasterio
 from rasterio.transform import from_bounds
 from rasterio.warp import transform_bounds
 
-from bank import globe
+from bank import globe, geo
 
 AREA = (46.9,31.9,47.1,32.1)
 
@@ -29,10 +29,11 @@ def scene(path, dem=False, projected=False):
     with rasterio.open(path,"w",driver="GTiff",dtype=values.dtype,width=128,height=128,count=len(values),
                        crs=crs,transform=from_bounds(*bounds,128,128),nodata=-9999 if dem else None) as ds:
         ds.write(values)
+        outline = geo.footprint(ds)["outline"]
     st = path.stat()
     return dict(name=path.name,path=str(path),mtime=st.st_mtime_ns,size=st.st_size,file_key=None,
                 crs=crs,lon=47,lat=32,west=AREA[0],south=AREA[1],east=AREA[2],north=AREA[3],
-                bands=len(values),geo_state="native")
+                bands=len(values),geo_state="native",outline=outline)
 
 
 class Globe(unittest.TestCase):

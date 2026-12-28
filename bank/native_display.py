@@ -3,6 +3,7 @@ from PySide6.QtCore import QRect, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QCheckBox, QDialog, QStackedWidget, QVBoxLayout
 
 from . import analysis
+from .facets import reliable
 from .native_gallery import readable
 from .native_map import Map
 from .native_stage import Stage
@@ -82,6 +83,7 @@ class LinkedView(Detached):
         self.map.highlight = self.theme.accent
         self.map.surface, self.map.ink = self.theme.surface, self.theme.ink
         self.map.show_vectors = self.host.map.show_vectors
+        self.map.load_boundaries(self.host.settings)
         self.map.reduced_motion = self.host.map.reduced_motion
         self.preview = Stage(self)
         self.pages.addWidget(self.map)
@@ -114,6 +116,7 @@ class LinkedView(Detached):
 
     def follow(self, item):
         self.current = item
+        self.map.selected = None
         self.map.display_source(None)
         self.pages.setCurrentWidget(self.preview)
         self.preview.view([], "در حال بارگذاری…" if item else "تصویری انتخاب کنید.")
@@ -128,12 +131,12 @@ class LinkedView(Detached):
             return
         try:
             item = self.host.row(self.current["id"])
-            geom = analysis.footprint(item)
+            geom = analysis.footprint(item) if reliable(item) else None
         except ValueError as exc:
             self.follow(None)
             self.status.setText(str(exc))
             return
-        on_map = bool(item["crs"] and not item["error"] and geom.area)
+        on_map = bool(geom is not None and geom.area)
         self.projected.setEnabled(on_map)
         if on_map and self.projected.isChecked():
             self.preview.view([])

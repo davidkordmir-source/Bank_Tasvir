@@ -23,7 +23,7 @@ const tiff = (p:Photo)=>/\.(?:tiff?|geotiff|btf|tf8)$/i.test(p.name);
 const jpeg2000 = (p:Photo)=>/\.(?:jp2|j2k|j2c|jpc)$/i.test(p.name);
 const ecw = (p:Photo)=>/\.ecw$/i.test(p.name);
 const available = (p:Photo,formats?:Formats)=>tiff(p)||(jpeg2000(p)&&formats?.jp2)||(ecw(p)&&formats?.ecw);
-const located = (p:Photo)=>!!p.crs && p.geo_state!=='missing' && p.geo_state!=='invalid' && !p.manual;
+const located = (p:Photo)=>p.mappable && !!p.crs;
 const inputName = (p:Photo)=>p.name+' · '+num(p.bands)+' باند · '+(located(p)?p.crs:'بدون تبدیل مکانی معتبر')+' · '+p.path;
 const precision = new Intl.NumberFormat('fa-IR',{maximumSignificantDigits:6});
 const eligible = (p:Photo)=>p.sample==null&&(tiff(p)||jpeg2000(p)||ecw(p))&&(!p.error||p.geo_state==='missing');

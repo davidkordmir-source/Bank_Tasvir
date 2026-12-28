@@ -1,5 +1,5 @@
 """Local review state and acquisition indexes, independent of scan timestamps."""
-from .facets import ACTIVE, LIVE
+from .facets import ACTIVE, LIVE, reliable
 
 COLUMNS = {"sensor": "TEXT", "digest": "TEXT", "reviewed": "INTEGER NOT NULL DEFAULT 0",
            "added": "INTEGER NOT NULL DEFAULT 0"}
@@ -30,6 +30,7 @@ GROUPS = f"""SELECT digest,count(*) n FROM images INDEXED BY by_digest
 
 
 def decorate(db, item):
+    item["mappable"] = reliable(item) and bool(item.get("available", True))
     digest = item.pop("digest", None)
     item["sensor"] = item.get("sensor") or None
     item["reviewed"] = bool(item.get("reviewed"))

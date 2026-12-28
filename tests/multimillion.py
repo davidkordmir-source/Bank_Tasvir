@@ -42,9 +42,11 @@ def run(folder):
                 db.execute("""WITH RECURSIVE seq(i) AS (SELECT ? UNION ALL SELECT i+1 FROM seq WHERE i+1<?),
                     sites AS (SELECT i, (i/8%500)*0.6-150 x, (i/4000)*0.3-75 y FROM seq)
                     INSERT INTO images(root_id,path,name,date,acquired,lon,lat,west,south,east,north,
-                    crs,geo_state,cloud_pct,cloud_source,resolution,date_source,country,region,iso)
+                    crs,geo_state,outline,cloud_pct,cloud_source,resolution,date_source,country,region,iso)
                     SELECT 1,i||'.tif',i||'.tif','2025-03-0'||(1+i%8),'2025-03-0'||(1+i%8),
-                    x,y,x-.01,y-.01,x+.01,y+.01,'EPSG:4326','native',i%8*10,'CLOUD_COVER',
+                    x,y,x-.01,y-.01,x+.01,y+.01,'EPSG:4326','native',
+                    printf('{"type":"Polygon","coordinates":[[[%f,%f],[%f,%f],[%f,%f],[%f,%f],[%f,%f]]]}',
+                      x-.01,y-.01,x+.01,y-.01,x+.01,y+.01,x-.01,y+.01,x-.01,y-.01),i%8*10,'CLOUD_COVER',
                     10,'tiff','Test','Region','XX' FROM sites""",(begin,begin+10_000))
         elapsed("catalog and spatial indexes")
         assert catalog.summary(db,False)["total"]==COUNT

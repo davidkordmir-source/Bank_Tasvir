@@ -4,6 +4,7 @@ from html import escape
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QComboBox,QDialog,QFormLayout,QLabel,QTextBrowser,QVBoxLayout
 from . import catalog, landscape, studio
+from .facets import reliable
 from .native_ui import Worker, bar, button
 
 
@@ -44,7 +45,7 @@ class Landscape(QDialog):
         self.second.addItem("فقط طبقه‌بندی",None)
         with catalog.connection(path) as db:
             for item in studio.board(db):
-                if item["available"] and not item["manual"] and item["geo_state"]=="native":
+                if item["available"] and reliable(item):
                     label = (item["acquired"] or "بدون تاریخ")+"   •   "+item["name"]
                     for widget in (self.first,self.second):
                         widget.addItem(label,item["id"])

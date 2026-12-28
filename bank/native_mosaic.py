@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 
 from . import catalog, districts, mosaic
 from .accelerate import DisplayEngine
+from .facets import reliable
 from .native_cartography import combo, field, limit, text
 from .native_ui import Worker, bar, button, warn
 from .native_gallery import fa
@@ -281,6 +282,13 @@ class Mosaic(QWidget):
         self.area.blockSignals(False)
 
     def select(self,item):
+        if not reliable(item) and not self.area.currentData():
+            self.anchor = item["id"]
+            self.delay.stop()
+            self.worker.cancel()
+            self.canvas.bounds = self.canvas.original = None
+            self.failed("این تصویر مرجع مکانی معتبر ندارد. برای موزاییک یک محدوده یا تصویر زمین‌مرجع انتخاب کنید.")
+            return
         if self.anchor is None and self.area.currentData():
             self.anchor = item["id"]
             self.schedule()

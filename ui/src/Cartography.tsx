@@ -57,7 +57,7 @@ export function Cartography({photos,close}:{photos:Photo[];close:()=>void}) {
   const max = Math.max(1,...(result?.histogram||[]));
   const groups = [...new Set(layers.map(l=>l.group.trim()).filter(Boolean))];
   const report = (e:Error)=>setError(e.message);
-  const ensure = (p:Photo) => p.west!=null && p.south!=null && p.east>p.west && p.north>p.south;
+  const ensure = (p:Photo) => p.mappable && p.west!=null && p.south!=null && p.east>p.west && p.north>p.south;
   useEffect(()=>{
     const el = modal.current!;
     el.showModal();

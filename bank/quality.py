@@ -15,7 +15,7 @@ MAX_DECODE = 16 * 1024**2
 LABELS = {
     "all": "همهٔ تصاویر", "favorites": "علاقه‌ها", "missing": "بدون مختصات",
     "cloudy": "ابری · دادهٔ فایل", "estimated": "احتمال ابر · RGB",
-    "unknown": "ابر نامشخص", "failed": "خطای خواندن",
+    "unknown": "ابر نامشخص", "failed": "خطای خواندن", "hidden": "پنهان‌شده‌ها",
 }
 
 

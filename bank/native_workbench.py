@@ -32,7 +32,8 @@ class MaintenancePanel(QWidget):
         col = QVBoxLayout(self)
         self.toggle = button("قطع پوشه",self.toggle_source)
         self.toggle.setEnabled(False)
-        bar(col,flexible(label("پوشه‌ها و ادامهٔ فهرست‌سازی","title")),self.toggle)
+        bar(col, flexible(label("پوشه‌ها و ادامهٔ فهرست‌سازی", "title")), self.toggle,
+            action("", "FolderTree", host.manage_sources, "مدیریت پوشه‌ها و برداشتن از فهرست"))
         self.roots = QListWidget()
         self.roots.setMinimumHeight(64)
         self.roots.currentItemChanged.connect(self.toggle_title)
@@ -246,6 +247,8 @@ class Workbench(QMainWindow):
         col.addWidget(self.readout)
         self.results = QListWidget()
         self.results.setAccessibleName("انتخاب تصویر برای ابزارها")
+        self.results.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.results.customContextMenuRequested.connect(self.context_menu)
         self.results.currentItemChanged.connect(self.changed)
         self.results.itemDoubleClicked.connect(lambda *_:self.open_native())
         col.addWidget(self.results,1)
@@ -257,6 +260,16 @@ class Workbench(QMainWindow):
         col.addWidget(action("نمای اصلی ۱:۱","ScanSearch",self.open_native))
         panel.setMinimumWidth(210)
         return panel
+
+    def context_menu(self, pos):
+        entry = self.results.itemAt(pos)
+        if entry:
+            self.results.setCurrentItem(entry)
+            menu = QMenu(self)
+            menu.addAction("نمای اصلی ۱:۱", self.open_native)
+            self.host.archive.add_actions(menu, self, entry.data(Qt.UserRole))
+            menu.exec(self.results.viewport().mapToGlobal(pos))
+            menu.deleteLater()
 
     def sync(self):
         revision = self.host.scanner.snapshot()["revision"]
@@ -283,7 +296,7 @@ class Workbench(QMainWindow):
         external = False
         if self.opening and self.host.table.currentRow() in range(len(self.host.items)):
             chosen = self.host.items[self.host.table.currentRow()]
-            if chosen.get("root_id",0)>0:
+            if chosen.get("root_id",0)>0 and not chosen.get("hidden"):
                 current = chosen
                 if all(row["id"]!=current["id"] for row in data["items"]):
                     self.choose(current)

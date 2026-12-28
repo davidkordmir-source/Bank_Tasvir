@@ -63,7 +63,8 @@ def board(db):
     for row in db.execute(f"""SELECT images.*,board.note,board.marks,
              ({ACTIVE} AND board.mtime IS images.mtime AND board.size IS images.size
              AND (coalesce(board.file_key,'')='' OR board.file_key IS images.file_key)) available
-             FROM board JOIN images ON images.id=board.image_id ORDER BY board.id LIMIT 24"""):
+             FROM board JOIN images ON images.id=board.image_id
+             WHERE images.hidden=0 AND images.root_id NOT IN (SELECT root_id FROM removed_roots) ORDER BY board.id LIMIT 24"""):
         item = archive_index.decorate(db,dict(row))
         item.pop("outline",None)
         item["marks"] = json.loads(item["marks"])
@@ -149,9 +150,13 @@ def modify(db, scanner, body):
         cursor = db.execute(f"""INSERT INTO board(image_id,mtime,size,file_key)
                     SELECT id,mtime,size,file_key FROM images WHERE id=? AND {ACTIVE}""",(identifier,))
     elif action=="unpin":
-        cursor = db.execute("DELETE FROM board WHERE image_id=?",(identifier,))
+        cursor = db.execute("""DELETE FROM board WHERE image_id=? AND image_id IN
+                            (SELECT id FROM images WHERE hidden=0 AND root_id NOT IN
+                             (SELECT root_id FROM removed_roots))""",(identifier,))
     elif action=="note":
-        cursor = db.execute("UPDATE board SET note=?,marks=? WHERE image_id=?",
+        cursor = db.execute("""UPDATE board SET note=?,marks=? WHERE image_id=?
+                            AND image_id IN (SELECT id FROM images WHERE hidden=0
+                            AND root_id NOT IN (SELECT root_id FROM removed_roots))""",
                             (text(body["note"],2000,True),marks(body.get("marks",[])),identifier))
     else:
         raise ValueError("عملیات ناشناخته است.")

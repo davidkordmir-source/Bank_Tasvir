@@ -38,6 +38,8 @@ export type Photo = {
   iso: string;
   error: string | null;
   manual: number | null;
+  mappable: boolean;
+  hidden: 0|1;
   sample: number | null;
   favorite: number;
   cloud_pct?: number|null;
@@ -79,6 +81,7 @@ export type Counts = {
   missing: number;
 };
 export type Summary = Counts & {
+  hidden:number;
   districts:District[];
   size: number;
   roots: {enabled:number; id: number; path: string; count: number; last_scan: string | null}[];
@@ -113,7 +116,7 @@ export const initial: Filters = {
   view: 'all', country: '', region: '', q: '', bbox: '', from: '', to: '', bands: '', root_id: '',
 };
 export const views = {all: 'همه تصاویر', favorites: 'علاقه‌مندی‌ها', missing: 'بدون مختصات',
-  cloudy: 'ابری · دادهٔ فایل', estimated: 'احتمال ابر · RGB', unknown: 'ابر نامشخص', failed: 'خطای خواندن'};
+  cloudy: 'ابری · دادهٔ فایل', estimated: 'احتمال ابر · RGB', unknown: 'ابر نامشخص', failed: 'خطای خواندن', hidden: 'پنهان‌شده‌ها'};
 export const sorts = {best: 'بهترین تصویر برای محدوده', recent: 'جدیدترین', oldest: 'قدیمی‌ترین', name: 'نام تصویر', size: 'بیشترین حجم'};
 
 export async function api<T>(url: string, body?: object, signal?: AbortSignal): Promise<T> {

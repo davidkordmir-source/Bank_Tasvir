@@ -130,8 +130,8 @@ class ArchiveIntegrity(unittest.TestCase):
         with catalog.connection(":memory:") as db, closing(sqlite3.connect("")) as scratch, \
                 closing(scan.Inventory()) as files, closing(scan.Inventory()) as updates:
             db.execute("""CREATE TABLE images(id INTEGER PRIMARY KEY,path TEXT UNIQUE,name,mtime,size,
-                        file_key,absent,manual,date_source,acquired,error,width,cloud_source,sensor,root_id,seen)""")
-            db.executemany("""INSERT INTO images VALUES(?,?,NULL,8,3,?,0,0,'mtime','',NULL,64,'unknown','',1,0)""",
+                        file_key,absent,manual,date_source,acquired,error,width,cloud_source,sensor,root_id,seen,geo_state)""")
+            db.executemany("""INSERT INTO images VALUES(?,?,NULL,8,3,?,0,0,'mtime','',NULL,64,'unknown','',1,0,'native')""",
                            ((i,str(i),str(i) if i<n else "duplicate") for i in range(n+2)))
             db.commit()
             for i in range(n):

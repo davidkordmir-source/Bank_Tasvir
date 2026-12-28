@@ -1,11 +1,12 @@
 import {useEffect, useRef, useState} from 'react';
 import {Activity, BookmarkPlus, Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Cloud, Copy, Download,
-  FileWarning, FolderOpen, Frame, GalleryHorizontalEnd, HardDrive, ImageOff, Images,
+  EyeOff, FileText, FileWarning, FolderOpen, Frame, GalleryHorizontalEnd, HardDrive, ImageOff, Images,
   Info, Layers3, LayoutGrid, ListChecks, MapPinOff, Menu, Orbit, PanelsTopLeft, Pencil,
   Pin, Plus, Search, SlidersHorizontal, Trash2, X} from 'lucide-react';
 import brand from '../../bank/data/brand.svg?url';
 import {api, cloudLabel, faDate, Filters, groupCountries, normalizeNumbers, num, Photo, photoVersion, Results, size, Summary, views} from './model';
 import {Dialog, Preview} from './Dialogs';
+import {ArchiveAction, archiveMenu} from './Archive';
 import {CompareDialog, Project} from './Analysis';
 import {GlobeDialog} from './Globe';
 import {Cartography} from './Cartography';
@@ -24,7 +25,7 @@ type Data = {
   hashing:{running:boolean;checked:number;errors:number};
 };
 type Act = (args:object,done?:()=>void)=>Promise<void>;
-type Props = {summary?: Summary; filters: Filters; project?: Project; revision:number; demo:boolean;
+type Props = {archive:ArchiveAction; reviewHidden:()=>void; summary?: Summary; filters: Filters; project?: Project; revision:number; demo:boolean;
   close:()=>void; open:(p:Photo)=>void; sources:()=>void; offline:(p:Photo)=>boolean};
 const reviewViews = {...views,duplicates:'تکراری‌ها'};
 const kinds = ['all','duplicates','cloudy','estimated','unknown','missing','failed','favorites'] as const;
@@ -33,11 +34,11 @@ const tabs = [['gallery','گالری',LayoutGrid],['time','خط زمان',Galler
 type Tab = typeof tabs[number][0];
 const clean = (filters:Query) => Object.fromEntries(Object.entries(filters).filter(([,value])=>value));
 const defaults:Query = {view:'all',sort:'newest'};
-const valid = (p:Photo)=>!!p.crs && !p.manual && !p.error && p.west != null && p.sample === null;
+const valid = (p:Photo)=>p.mappable && !!p.crs && p.sample === null;
 const acquisition = (p:Photo) => p.acquired || (p.sample != null ? p.date : '');
 const date = (p:Photo) => acquisition(p) ? faDate(acquisition(p)) : 'تاریخ نامعلوم';
 
-export function Studio({summary,filters,project,revision,demo,close,open,sources,offline}:Props) {
+export function Studio({archive,reviewHidden,summary,filters,project,revision,demo,close,open,sources,offline}:Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const [tab,setTab] = useState<Tab>('gallery');
   const [data,setData] = useState<Data>();
@@ -100,6 +101,21 @@ export function Studio({summary,filters,project,revision,demo,close,open,sources
     void load();
     return ()=>{controller.abort();clearTimeout(timer);};
   }, [demo,revision,trigger,tab]);
+  useEffect(()=>{
+    // Reconcile selections outside the visible page after a hide, disconnect or rescan.
+    const c = new AbortController();
+    for (const p of pair) {
+      api<Photo>('item?id='+p.id,undefined,c.signal)
+        .then(next=>sync(valid(next) ? next : undefined))
+        .catch(e=>{if ([400,404].includes(e.status)) sync();});
+      function sync(next?:Photo) {
+        if (c.signal.aborted) return;
+        setPair(items=>items.flatMap(item=>item!==p ? [item] : next ? [next] : []));
+        if (!next) setDialog(d=>d==='compare'?'':d);
+      }
+    }
+    return ()=>c.abort();
+  },[revision]);
   const act:Act = async (args,done)=>{
     if (busy) return;
     setBusy(true);
@@ -150,6 +166,8 @@ export function Studio({summary,filters,project,revision,demo,close,open,sources
             <small>{n==null?'—':num(n)}</small></button>;
         })}
         {!demo && <>
+          <button className="st-queue" data-view="hidden" onClick={reviewHidden} title="بازگردانی در کتابخانهٔ اصلی">
+            <EyeOff size={16}/>{views.hidden}<small>{num(summary?.hidden ?? 0)}</small></button>
           <label className="st-review">وضعیت بازبینی
             <select value={query.review||''} onChange={e=>edit({review:e.target.value})}>
               <option value="">همهٔ وضعیت‌ها</option><option value="pending">در انتظار بازبینی</option><option value="done">بازبینی شده</option>
@@ -184,7 +202,7 @@ export function Studio({summary,filters,project,revision,demo,close,open,sources
           </select>
         </div>
         {!demo && query.view==='duplicates' && <HashBar data={data} act={act} busy={busy}/>}
-        <Shelf key={JSON.stringify(query)} query={new URLSearchParams({...query,demo:demo?'1':'0'}).toString()}
+        <Shelf archive={archive} key={JSON.stringify(query)} query={new URLSearchParams({...query,demo:demo?'1':'0'}).toString()}
           revision={revision+'-'+trigger+'-'+counts?.duplicates} timeline={tab==='time'} demo={demo} board={board}
           caption={saved?.name || reviewViews[query.view as keyof typeof reviewViews]} reset={reset}
           filtered={review || query.view!=='all' || advanced.length>0 || !!query.q}
@@ -272,11 +290,12 @@ function FiltersDialog({query,summary,demo,close,done}:{query:Query;summary?:Sum
 const PAGE = 24;
 const WINDOW = PAGE * 100;
 type ShelfProps = {
+  archive:ArchiveAction;
   query:string; revision:string; timeline:boolean; demo:boolean; board:PinItem[]; caption:string;
   reset:()=>void; filtered:boolean; offline:Props['offline']; open:Props['open']; act:Act; busy:boolean;
   globe:(p:Photo)=>void; pair:Photo[]; setPair:(pair:Photo[])=>void; compare:()=>void;
 };
-function Shelf({query,revision,timeline,demo,board,caption,reset,filtered,offline,open,act,busy,globe,pair,setPair,compare}:ShelfProps) {
+function Shelf({archive,query,revision,timeline,demo,board,caption,reset,filtered,offline,open,act,busy,globe,pair,setPair,compare}:ShelfProps) {
   const viewport = useRef<HTMLDivElement>(null);
   const [box,setBox] = useState({width:800,height:580});
   const [scroll,setScroll] = useState(0);
@@ -367,7 +386,7 @@ function Shelf({query,revision,timeline,demo,board,caption,reset,filtered,offlin
         {count!==0 && active && <button className="plain st-info" title="مشخصات تصویر" onClick={()=>setPreview(true)}><Info size={19}/></button>}
       </div>
       {timeline && count!==0 && <div className="st-cinema">
-        {active && <><button onClick={()=>open(active)} title="باز کردن تصویر">
+        {active && <><button onContextMenu={e=>archiveMenu(e,active,archive)} onClick={()=>open(active)} title="باز کردن تصویر">
           <Preview large photo={active} offline={offline(active)}/></button>
           <span>{date(active)} · <bdi>{active.name}</bdi></span></>}
       </div>}
@@ -387,6 +406,7 @@ function Shelf({query,revision,timeline,demo,board,caption,reset,filtered,offlin
               const p = get(at);
               if (!p) return <div className="st-skeleton" key={at}/>;
               return <button key={at} className="st-card" data-index={at} aria-pressed={at===index} title={p.name}
+                onContextMenu={e=>archiveMenu(e,p,archive)}
                 onClick={()=>{goto(at);if (window.innerWidth<=760 && !timeline) setPreview(true);}} onDoubleClick={()=>open(p)}>
                 <span className="st-thumb">
                   <Preview photo={p} offline={offline(p)}/>
@@ -420,18 +440,18 @@ function Shelf({query,revision,timeline,demo,board,caption,reset,filtered,offlin
         <button className="plain st-info" title="بستن مشخصات" onClick={()=>setPreview(false)}><X size={19}/></button>
       </div>
       {active ? <>
-        {!timeline && <button className="st-still" title="نمایش جزئیات" onClick={()=>open(active)}>
+        {!timeline && <button className="st-still" title="نمایش جزئیات" onContextMenu={e=>archiveMenu(e,active,archive)} onClick={()=>open(active)}>
           <Preview photo={active} offline={offline(active)}/>
         </button>}
         <h3 dir="auto" title={active.path}>{active.name}</h3>
-        <p>{[active.country,active.region].filter(Boolean).join(' · ') || (active.manual ? 'مکان دستی' : 'منطقه نامشخص')}</p>
+        <p>{active.mappable && [active.country,active.region].filter(Boolean).join(' · ') || 'منطقه نامشخص'}</p>
         <dl>
           <dt>تاریخ ثبت</dt><dd>{date(active)}{acquisition(active) && <small dir="ltr">{acquisition(active)}</small>}</dd>
           <dt>سنجنده</dt><dd><bdi>{active.sensor||'نامشخص'}</bdi></dd>
           <dt>اندازهٔ پیکسل</dt><dd>{active.resolution==null?'نامشخص':num(active.resolution)+' متر'}</dd>
           <dt>ابعاد</dt><dd dir="ltr">{active.width ? num(active.width)+' × '+num(active.height) : '—'}</dd>
           <dt>باند و نوع</dt><dd><bdi>{active.bands?num(active.bands)+' · '+active.dtype:'—'}</bdi></dd>
-          <dt>مختصات</dt><dd><bdi>{active.manual?'دستی':active.crs||'نامشخص'}</bdi></dd>
+          <dt>مختصات</dt><dd><bdi>{active.mappable ? active.crs : 'بدون موقعیت معتبر'}</bdi></dd>
           <dt>حجم</dt><dd>{size(active.size)}</dd>
           <dt>پوشش ابر</dt><dd>{cloudLabel(active)}</dd>
           {!!active.copies && <><dt>نسخهٔ یکسان</dt><dd>{num(active.copies)} با این فایل</dd></>}
@@ -440,6 +460,10 @@ function Shelf({query,revision,timeline,demo,board,caption,reset,filtered,offlin
         {!!active.copies && <p dir="ltr" style={{overflowWrap:'anywhere'}}>{active.path}</p>}
         <button className="primary full" onClick={()=>open(active)}><Frame size={17}/>باز کردن تصویر</button>
         {!demo && <>
+          <div className="archive-actions">
+            <button className="secondary" onClick={()=>archive({photo:active,action:'report'})}><FileText size={16}/>گزارش بررسی تصویر</button>
+            <button className="secondary" onClick={()=>archive({photo:active,action:'hide'})}><EyeOff size={16}/>پنهان کردن</button>
+          </div>
           {!pinned && <button className="secondary full" disabled={busy} onClick={()=>act({action:'pin',id:active.id})}>
             <Pin size={16}/>افزودن به میز کار</button>}
           {pinned && <p className="st-ok"><Check size={15}/> روی میز کار</p>}

@@ -129,7 +129,7 @@ class DistrictTests(unittest.TestCase):
             data = layer()
             box = shp.box(45.2,33.3,45.3,33.4)
             catalog.save_images(db,[dict(path="test",name="t",root_id=1,west=45.2,east=45.3,
-                south=33.3,north=33.4,outline=shp.to_geojson(box),crs="EPSG:4326")])
+                south=33.3,north=33.4,lon=45.25,lat=33.35,geo_state="native",outline=shp.to_geojson(box),crs="EPSG:4326")])
             with patch("bank.districts.overlap",wraps=districts.overlap) as check:
                 result = districts.create(db,data,form)
                 self.assertEqual(check.call_count,1)

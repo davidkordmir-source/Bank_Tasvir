@@ -6,7 +6,6 @@ import os
 import re
 import sqlite3
 import secrets
-import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -19,7 +18,7 @@ from rasterio.errors import RasterioError
 
 from . import analysis, archive_index, catalog, coverage, studio, districts, facets, observations, planet, quality, shapes
 from .basemap import Basemap, FORMATS
-from .safety import regular_file, IMAGE_EXTENSIONS
+from .safety import regular_file
 from .change_jobs import ChangeJobs
 from .compare import compare
 from .geo import DATA, Atlas, Previews
@@ -34,10 +33,8 @@ EXPORT_FIELDS = ["name", "path", "country", "region", "lon", "lat", "west", "sou
 
 
 def geometry(row):
-    if row["lon"] is None:
+    if row["sample"] is None and not facets.reliable(row):
         return None
-    if row["manual"]:
-        return {"type": "Point", "coordinates": [row["lon"], row["lat"]]}
     w, s, e, n = row["west"], row["south"], row["east"], row["north"]
 
     def polygon(left, right):
@@ -86,7 +83,7 @@ def choose_directory():
 
 
 def get_image(db, image_id):
-    row = db.execute("SELECT * FROM images WHERE id=? AND absent=0 AND root_id NOT IN (SELECT root_id FROM paused_roots)", (image_id,)).fetchone()
+    row = db.execute("SELECT * FROM images WHERE id=? AND absent=0 AND hidden=0 AND root_id NOT IN (SELECT root_id FROM paused_roots)", (image_id,)).fetchone()
     if not row:
         raise ValueError("تصویر در فهرست یافت نشد.")
     return dict(row)
@@ -113,6 +110,7 @@ class LocalServer(ThreadingHTTPServer):
         self.planet = planet.Planet(directory)
         self.basemap = Basemap(directory)
         self.streets = Streets(directory)
+        self.borders = ZipFile(DATA / "borders.zip")
         self.tiles = ZipFile(DATA / "atlas.zip")
         self.scanner = Scanner(self.database, self.atlas)
         super().__init__(("127.0.0.1", port), Handler)
@@ -142,6 +140,7 @@ class LocalServer(ThreadingHTTPServer):
         self.scanner.close()
         self.changes.close()
         self.streets.close()
+        self.borders.close()
         self.tiles.close()
         super().server_close()
 
@@ -317,10 +316,11 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/atlas/"):
             # Index lookups only. No catalog connection or source TIFF access.
             name = path.removeprefix("/atlas/")
-            if name not in self.server.tiles.NameToInfo:
+            tiles = self.server.borders if name.startswith("b/") else self.server.tiles
+            if name not in tiles.NameToInfo:
                 return self.send_error(404)
             is_json = name.endswith(".json")
-            return self.send(self.server.tiles.read(name), "application/json" if is_json else "image/webp",
+            return self.send(tiles.read(name), "application/json" if is_json else "image/webp",
                              cache=True, compressed=is_json)
         if path == "/api/maintenance":
             return self.json(self.server.scanner.maintenance.state())
@@ -563,7 +563,18 @@ class Handler(BaseHTTPRequestHandler):
         scanner = self.server.scanner
         if path == "/api/choose":
             return {"path": choose_directory()}
+        if path in ("/api/archive", "/api/reveal"):
+            from . import archive_actions
+            if path == "/api/reveal" and set(body) == {"id"}:
+                return archive_actions.request(scanner, {"action":"reveal", "id":body["id"]})
+            if path == "/api/archive" and body.get("action") in ("report", "hide", "restore"):
+                return archive_actions.request(scanner, body)
+            raise ValueError("عملیات آرشیو مجاز نیست.")
         if path == "/api/sources":
+            if "action" in body:
+                if body["action"] != "remove" or set(body) != {"action","id","confirmed"}:
+                    raise ValueError("عملیات پوشه معتبر نیست.")
+                return scanner.remove_source(body["id"], confirmed=body["confirmed"])
             if "paths" in body:
                 return scanner.connect_many(body["paths"])
             return scanner.enable(body.get("id"),body.get("enabled"))
@@ -578,18 +589,15 @@ class Handler(BaseHTTPRequestHandler):
             row = get_image(db, image_id)
             if path == "/api/favorite":
                 db.execute("UPDATE images SET favorite=? WHERE id=?", (int(bool(body["favorite"])), image_id))
-            elif path == "/api/location":
-                catalog.set_location(db, self.server.atlas, image_id, float(body["lon"]), float(body["lat"]))
-            elif path == "/api/reveal" and os.name == "nt" and row["root_id"]:
-                regular_file(row["path"], allow_share=True, suffixes=IMAGE_EXTENSIONS)
-                subprocess.Popen([str(Path(os.environ["SystemRoot"]) / "explorer.exe"), "/select,", row["path"]])
             else:
                 raise ValueError("عملیات نامعتبر است.")
-            return get_image(db, image_id)
+            return archive_index.decorate(db,get_image(db, image_id))
 
     def export(self, db, params):
         where, values = catalog.criteria(params)
-        rows = db.execute(f"SELECT {','.join(EXPORT_FIELDS)} FROM images WHERE {where}", values)
+        if params.get("view") == "hidden":
+            raise ValueError("برای خروجی ابتدا تصویر را بازگردانید.")
+        rows = db.execute(f"SELECT {','.join(EXPORT_FIELDS)},sample,{facets.MAP_OK} AS mappable FROM images WHERE {where}", values)
         spatial = params.get("format") == "geojson"
         suffix = "geojson" if spatial else "csv"
         self.send_response(200)
@@ -608,11 +616,11 @@ class Handler(BaseHTTPRequestHandler):
             if spatial:
                 if i:
                     buffer.write(",")
-                json.dump({"type": "Feature", "geometry": geometry(row), "properties": dict(row)},
+                json.dump({"type": "Feature", "geometry": geometry(row), "properties": {k:row[k] for k in EXPORT_FIELDS}},
                           buffer, ensure_ascii=False, allow_nan=False)
             else:
                 writer.writerow("'" + v if isinstance(v, str) and v.lstrip().startswith(("=", "+", "-", "@"))
-                                else v for v in row)
+                                else v for v in (row[k] for k in EXPORT_FIELDS))
             if buffer.tell() > 65536:
                 self.wfile.write(buffer.getvalue().encode())
                 buffer.seek(0)

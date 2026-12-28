@@ -96,7 +96,7 @@ export function CardAnalysis({photo, area, pair, toggle, selection}: {
   photo: Photo; area: boolean; pair: Photo[]; toggle: (photo: Photo) => void; selection:Selection;
 }) {
   const selected = pair.some(p => p.id === photo.id);
-  const canCompare = photo.lon !== null && !photo.manual && !photo.error && !!photo.crs;
+  const canCompare = photo.mappable && !!photo.crs;
   return <>
     {area && <div className="metrics">
       <Coverage photo={photo} selection={selection}/>

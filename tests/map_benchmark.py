@@ -53,8 +53,10 @@ if __name__ == "__main__":
                 db.executescript("""
                     WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM seq WHERE i<99999),
                     coords AS (SELECT i, (i%500)*0.72-179.64 x, (i/500)*0.9-89.55 y FROM seq)
-                    INSERT INTO images (root_id, path, name, lon, lat, west, south, east, north)
-                    SELECT 1, i||'.tif', i||'.tif', x,y,x-.01,y-.01,x+.01,y+.01 FROM coords;
+                    INSERT INTO images (root_id, path, name, lon, lat, west, south, east, north, crs, geo_state, outline)
+                SELECT 1, i||'.tif', i||'.tif', x,y,x-.01,y-.01,x+.01,y+.01,'EPSG:4326','native',
+                printf('{"type":"Polygon","coordinates":[[[%f,%f],[%f,%f],[%f,%f],[%f,%f],[%f,%f]]]}',
+                   x-.01,y-.01,x+.01,y-.01,x+.01,y+.01,x-.01,y+.01,x-.01,y-.01) FROM coords;
                 """)
             assert empty == tiles()
             assert sample == street() and len(sample)>1000

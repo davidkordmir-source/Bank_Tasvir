@@ -288,8 +288,8 @@ dialog.wide {width:min(94vw,1000px)}
 .progress span {color:var(--mint)}
 .progress bdi, .source-list bdi {word-break:break-all;display:block;font-size:13px;text-align:left}
 .progress bdi {margin:12px 0}
-.source-list>div {margin-top:16px}
-.source-list span {flex:1;min-width:0}
+.source-list>div {margin-top:16px;flex-wrap:wrap;gap:7px}
+.source-list span {flex:1 1 80%;min-width:0}
 .source-list small {color:var(--soft)}
 .source-list button {font-size:12px; height:32px; padding:0 10px}
 .details {display:grid;grid-template-columns:1.4fr 1fr;gap:24px}
@@ -600,7 +600,27 @@ aside {overflow-y:auto;scrollbar-width:thin}
 #folder:focus {outline:2px solid var(--mint)}
 .source-list .secondary {flex:none;font-size:12px;padding-inline:10px}
 .source-list bdi {overflow-wrap:anywhere}
-@media(max-width:530px) {
-  .source-list>div {flex-wrap:wrap;gap:7px}
-  .source-list>div span {flex-basis:80%}
-}
+
+/* Per-image controls and the private review queue */
+.archive-menu {position:fixed;inset:auto;margin:0;width:min(270px,94vw);border-radius:13px;
+  overflow:auto;box-shadow:0 12px 40px #010817bb}
+.archive-menu::backdrop {background:#06101e30;backdrop-filter:none}
+.archive-menu>div {padding:8px}
+.archive-menu header {display:flex;align-items:center;gap:8px;padding:0 8px 6px;
+  border-bottom:1px solid var(--line);margin-bottom:5px}
+.archive-menu b {font-weight:550;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft)}
+.archive-menu div>button {width:100%;padding:10px;justify-content:flex-start;border-radius:8px;white-space:normal;text-align:right}
+.archive-menu div>button:hover:enabled {color:var(--mint);background:var(--tint)}
+.archive-menu p {color:#ffb5a6;overflow-wrap:anywhere;padding:8px}
+.archive-name {overflow-wrap:anywhere}
+.archive-report .archive-advice {padding:12px 14px;margin-top:16px;background:var(--tint);border-radius:10px}
+.archive-report summary {cursor:pointer;color:var(--mint)}
+.archive-report pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:24vh;overflow:auto;
+  padding:12px;background:var(--bg);border-radius:8px;color:var(--soft)}
+.archive-hint {display:flex;align-items:center;gap:8px;color:var(--soft);margin-bottom:14px}
+.archive-hint svg {color:var(--mint)}
+.archive-actions {display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.archive-actions button {flex-grow:1;padding:6px 9px;font-size:13px}
+.hidden-photo .caption span {display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;text-align:left}
+.hidden-photo .card {padding:12px 0}
+.hidden-photo .restore-file {min-height:40px}

@@ -3,7 +3,8 @@ import {Check, ChevronDown, Globe2, Crosshair, Layers, MapPinned, Maximize, Minu
   Minimize, Plus, Scan, X, MapPin, ImagePlus, LocateFixed, Mountain, Map, Satellite} from 'lucide-react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import {addLinework, rasterBounds, relief, satellite, world} from './atlas';
+import './boundaries.css';
+import {addLinework, type Borders, rasterBounds, relief, satellite, world} from './atlas';
 import {Basemap, BasemapDialog} from './BasemapDialog';
 import {mapMotion} from './mapMotion';
 import type {Coordinate} from './Coordinates';
@@ -39,7 +40,7 @@ type Props = {
   onOpen: (id: number) => void;
   onError: (message: string) => void;
 };
-const bases = {satellite: 'ماهواره‌ای', terrain: 'نقشهٔ طبیعی', political: 'مرز کشورها'};
+const bases = {satellite: 'ماهواره‌ای', terrain: 'نقشهٔ طبیعی', political: 'زمینهٔ تیره'};
 const baseIcons = {satellite: Satellite, terrain: Mountain, political: Map};
 type Base = keyof typeof bases;
 const center = (g: Group): L.LatLngTuple => [g.lat, g.lon];
@@ -117,7 +118,15 @@ type Places = GeoJSON.FeatureCollection<GeoJSON.Geometry, {
   name: string; x: number; y: number; rank: number; iso: string;
 }>;
 type Town = [number,number,string,number];
-function drawLabels(map: L.Map, places: Places, labels: L.LayerGroup, groups: Group[], towns: Town[]) {
+function savedBorders():Borders {
+  try {
+    return {countries:localStorage.getItem('map.countries')!=='false',
+      provinces:localStorage.getItem('map.provinces')!=='false'};
+  } catch { return {countries:true,provinces:true}; }
+}
+
+function drawLabels(map: L.Map, places: Places, labels: L.LayerGroup, groups: Group[], towns: Town[],
+                    provinces:Town[], borders:Borders) {
   labels.clearLayers();
   const zoom = map.getZoom();
   const used: L.Point[] = [];
@@ -128,7 +137,7 @@ function drawLabels(map: L.Map, places: Places, labels: L.LayerGroup, groups: Gr
     pos.y > size.y-27 || (pos.x < 98 && pos.y < 230) || (pos.x > size.x-500 && pos.y < 68) ||
     (pos.x < 230 && pos.y > size.y-65);
   const maxRank = zoom < 1.7 ? 2 : zoom < 2.5 ? 3 : zoom < 4 ? 4 : 7;
-  for (const {properties: place} of places.features) {
+  if (borders.countries) for (const {properties: place} of places.features) {
     if (zoom > 6.5 || place.rank > maxRank || !visible.contains([place.y, place.x])) continue;
     const pos = map.latLngToContainerPoint([place.y,place.x]);
     const obstructed = pins.some(pin => {
@@ -153,7 +162,19 @@ function drawLabels(map: L.Map, places: Places, labels: L.LayerGroup, groups: Gr
       interactive: false, keyboard: false, pane: 'shadowPane',
     }).addTo(labels);
   }
-  if (zoom < 3.5) return;
+  if (borders.provinces && zoom >= 4.5) for (const [x,y,name,minZoom] of provinces) {
+    if (minZoom > zoom || used.length >= 96) break;
+    if (!visible.contains([y,x])) continue;
+    const pos = map.latLngToContainerPoint([y,x]);
+    if (obstructsControl(pos) || pins.some(pin => Math.abs(pos.x-pin.x)<86 && Math.abs(pos.y-pin.y)<64) ||
+        used.some(p => Math.abs(pos.x-p.x)<128 && Math.abs(pos.y-p.y)<29)) continue;
+    used.push(pos);
+    const node = document.createElement('span');
+    node.textContent = name;
+    L.marker([y,x], {interactive:false, keyboard:false, pane:'shadowPane',
+      icon:L.divIcon({className:'province-name',html:node,iconSize:[122,24]})}).addTo(labels);
+  }
+  if (zoom < 3.5 || map.getContainer().classList.contains('custom-base')) return;
   for (const [x,y,name,minZoom] of towns) {
     if (minZoom > zoom+.5 || !visible.contains([y,x])) continue;
     const pos = map.latLngToContainerPoint([y,x]);
@@ -173,6 +194,16 @@ export function AtlasMap(props: Props) {
   const groupRef = useRef<Group[]>([]);
   const redrawLabels = useRef(() => {});
   const [base, setBase] = useState<Base>('satellite');
+  const [borders,setBorders] = useState(savedBorders);
+  const visibleBorders = useRef(borders);
+  function toggleBorder(key:keyof Borders) {
+    const next = {...borders,[key]:!borders[key]};
+    visibleBorders.current = next;
+    setBorders(next);
+    try { localStorage.setItem('map.'+key, String(next[key])); } catch { /* Session only. */ }
+    mapRef.current?.fire('boundarychange');
+    redrawLabels.current();
+  }
   const [source,setSource] = useState<Basemap>();
   const [editBase,setEditBase] = useState(false);
   const [tileError,setTileError] = useState(false);
@@ -235,15 +266,16 @@ export function AtlasMap(props: Props) {
     const removeStreets = addStreets(map,(items,current,warning)=>{
       setPacks(items);setPlanet(current);setProblem(warning);
     },(text,visible)=>{setDetail(text);setShowingStreets(visible);});
-    const removeLinework = addLinework(map, () => callbacks.current.onError('مرزهای محلی بارگذاری نشد.'));
+    const removeLinework = addLinework(map, () => visibleBorders.current, () => callbacks.current.onError('مرزهای محلی بارگذاری نشد.'));
     const labelGroup = L.layerGroup().addTo(map);
     Promise.all([
       fetch('/data/map.json').then(r => r.json() as Promise<Places>),
       fetch('/atlas/cities.json').then(r => r.json() as Promise<Town[]>),
-    ]).then(([places,towns]) => {
+      fetch('/atlas/b/labels.json').then(r => r.json() as Promise<Town[]>),
+    ]).then(([places,towns,provinces]) => {
       if (map !== mapRef.current) return;
       places.features.sort((a,b) => a.properties.rank - b.properties.rank);
-      redrawLabels.current = () => drawLabels(map, places, labelGroup, groupRef.current,towns);
+      redrawLabels.current = () => drawLabels(map, places, labelGroup, groupRef.current,towns,provinces,visibleBorders.current);
       redrawLabels.current();
     }).catch(() => callbacks.current.onError('نقشهٔ محلی بارگذاری نشد.'));
     const updateCoordinates = ({lat, lng}: L.LatLng) => {
@@ -283,6 +315,7 @@ export function AtlasMap(props: Props) {
     map.getContainer().classList.toggle('custom-base',!!custom);
     map.getContainer().classList.toggle('satellite-base',base === 'satellite' && !!source?.available);
     map.fire('basemapchange');
+    redrawLabels.current();
     if (base !== 'satellite' || !source?.available) return;
     setTileError(false);
     const layer = satellite(source).on('tileerror',()=>setTileError(true)).addTo(map);
@@ -383,7 +416,7 @@ export function AtlasMap(props: Props) {
   useEffect(() => {
     const map = mapRef.current!;
     const p = props.focus;
-    if (!p || p.lat === null || p.lon === null) return;
+    if (!p || p.mappable !== true || p.manual || p.error || p.lat === null || p.lon === null) return;
     const layer = rectangles([p.west,p.south,p.east,p.north], '#ffcb65').addTo(map);
     if (p.west < p.east && p.north > p.south) {
       map.fitBounds([[p.south,p.west],[p.north,p.east]], {maxZoom: 9, padding:[64,64]});
@@ -482,6 +515,12 @@ export function AtlasMap(props: Props) {
               {key === base && <Check size={16}/>}</button>;
           })}
           <button onClick={()=>{setLayers(false);setEditBase(true);}}><ImagePlus size={16}/> انتخاب فایل نقشه</button>
+          <small>مرزهای تقریبی · Natural Earth</small>
+          <button className="boundary-country" aria-pressed={borders.countries}
+            onClick={()=>toggleBorder('countries')}>مرز کشورها{borders.countries && <Check size={16}/>}</button>
+          <button className="boundary-province" aria-pressed={borders.provinces}
+            onClick={()=>toggleBorder('provinces')}>مرز استان‌ها{borders.provinces && <Check size={16}/>}</button>
+          {zoom < 4.5 && borders.provinces && <span className="boundary-note">استان‌ها از زوم ۴٫۵ دیده می‌شوند</span>}
           <small>نقشه‌های شهری</small>
           {packs.map(pack=><button key={pack.id} onClick={()=>{
             if (custom) setBase('terrain');
@@ -515,7 +554,7 @@ export function AtlasMap(props: Props) {
       <button className="source-warning" onClick={()=>setEditBase(true)}>تصویر پایه در دسترس نیست • بررسی منبع</button>}
     {configure && <PlanetDialog current={planet} problem={problem} windows={props.windows} close={()=>setConfigure(false)}/>}
     {draw && <div className="draw-message">روی نقشه بکشید تا محدوده انتخاب شود <button onClick={() => setDraw(false)}><X size={15}/></button></div>}
-    {props.picking && <div className="draw-message">{props.timePick?'برای ماشین زمان یک نقطه روی نقشه بزنید':'موقعیت تصویر را روی نقشه انتخاب کنید'} <button onClick={() => props.onPick()}><X size={15}/></button></div>}
+    {props.picking && <div className="draw-message">برای ماشین زمان یک نقطه روی نقشه بزنید <button onClick={() => props.onPick()}><X size={15}/></button></div>}
     <div className="map-position" dir="ltr"><Crosshair size={14}/><span ref={coords} className="coordinates"/>
       <b aria-label={'سطح بزرگ‌نمایی '+num(zoom)}>Z {zoom.toFixed(1)}</b>
     </div>

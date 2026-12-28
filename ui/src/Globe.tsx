@@ -12,7 +12,7 @@ const rad = Math.PI/180;
 const wrap = (degrees:number) => ((degrees+180)%360+360)%360-180;
 const clamp = (n:number,min:number,max:number) => Math.max(min,Math.min(max,n));
 function eligible(p:Photo) {
-  return p.sample == null && !p.manual && !p.error && p.lon!=null && p.lat!=null && p.crs &&
+  return p.mappable === true && p.sample == null && !p.manual && !p.error && p.lon!=null && p.lat!=null && p.crs &&
     (!p.geo_state || p.geo_state==='native') && [p.west,p.east,p.south,p.north].every(Number.isFinite);
 }
 function fit([w,s,e,n]:Bounds):Camera {

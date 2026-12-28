@@ -45,7 +45,7 @@ def check(path,seven):
         assert helper.FILE_HEADER.Machine==0x8664 and b"bcrypt.dll" in {lib.dll.lower() for lib in helper.DIRECTORY_ENTRY_IMPORT}
         assert version.encode("utf-16le") in payload
         assert read("runtime/python313.dll")[:2]==b"MZ" and read("runtime/Lib/site-packages/PySide6/plugins/platforms/qwindows.dll")[:2]==b"MZ"
-        for name in ("desktop.py","main.py","bank/data/brand.svg"):
+        for name in ("desktop.py","main.py","bank/data/brand.svg","bank/data/borders.zip","bank/windows_recycle.py"):
             assert read(name)==(ROOT/name).read_bytes()
         nasa = hashlib.sha256()
         for i in range(1,7):
@@ -64,7 +64,7 @@ def check(path,seven):
             with z.open(item) as src:
                 digest = hashlib.file_digest(src,"sha256").digest()
             assert digest in payload and name.replace("/","\\").encode("utf-16le")+b"\0\0" in payload, name
-        print("PASS",version,len(seen),"members. PE icons, version, per-user manifest, x64 host, embedded payload checksums, NASA layer.")
+        print("PASS",version,len(seen),"members. PE icons, version, per-user manifest, x64 host, embedded payload checksums, boundaries, NASA layer.")
 
 
 if __name__=="__main__":

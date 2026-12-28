@@ -159,7 +159,8 @@ class FormatTests(unittest.TestCase):
             self.assertIn('ECW',self.run_job(False,paths=[str(jp)],output='ecw'))
             self.assertIn('JP2OpenJPEG',self.run_job(False,paths=[str(jp)],output='tif'))
             self.assertIn('JP2OpenJPEG',self.run_job(False,paths=[str(jp)]))
-            self.assertNotIn(str(ecw),list(scan.inventory(self.src,Event())[0]))
+            # Visible in diagnostics even with no decoder. Reading is still opt-in.
+            self.assertIn(str(ecw),list(scan.inventory(self.src,Event())[0]))
         with patch.object(wavelet,'_drivers',return_value={'ECW':False}),patch.dict(
                 os.environ,{'BANK_TASVIR_ECW':'1','BANK_TASVIR_ECW_WRITE':'1'}):
             self.assertTrue(wavelet.formats()['ecw'])

@@ -1,7 +1,8 @@
+import type {ArchiveAction} from './Archive';
 import {version} from '../../package.json';
 import {ReactNode, useEffect, useRef, useState} from 'react';
-import {ArrowUpLeft, Check, Copy, Folder, FolderOpen, ImageOff, LocateFixed, MapPin, RefreshCw, Star, X} from 'lucide-react';
-import {api, cloudLabel, faDate, Filters, normalizeNumbers, num, Photo, photoVersion, Scan, size, sprite, Summary} from './model';
+import {ArrowUpLeft, Check, Copy, EyeOff, FileText, Folder, FolderMinus, FolderOpen, ImageOff, LocateFixed, MapPin, RefreshCw, Star, X} from 'lucide-react';
+import {api, cloudLabel, faDate, Filters, num, Photo, photoVersion, Scan, size, sprite, Summary} from './model';
 
 export function Dialog({title, close, children, wide}: {title: string; close: () => void; children: ReactNode; wide?: boolean}) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -23,7 +24,8 @@ export function ImportDialog({scan, roots, close, start, cancel, changed}: {
   changed:(added:boolean)=>void; scan: Scan; roots: Summary['roots']; close: () => void; start: (path: string) => Promise<void>; cancel: () => void;
 }) {
   const [path, setPath] = useState('');
-  async function sources(command:{paths:string[]}|{id:number;enabled:boolean}) {
+  const [remove,setRemove] = useState<Summary['roots'][number]>();
+  async function sources(command:{paths:string[]}|{id:number;enabled:boolean}|{action:'remove';id:number;confirmed:true}) {
     setBusy(true);
     setError('');
     try {
@@ -31,7 +33,7 @@ export function ImportDialog({scan, roots, close, start, cancel, changed}: {
       if ('paths' in command) setPath('');
       changed('paths' in command);
     } catch (e) {setError((e as Error).message);}
-    finally {setBusy(false);}
+    finally {setBusy(false);setRemove(undefined);}
   }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -88,8 +90,20 @@ export function ImportDialog({scan, roots, close, start, cancel, changed}: {
         </button>}
         <button className="secondary toggle-source" disabled={busy} onClick={()=>sources({id:root.id,enabled:!root.enabled})}>
           {root.enabled ? 'قطع اتصال' : 'اتصال دوباره'}</button>
+        <button className="secondary remove-source" disabled={busy || running} title="حذف پوشه از فهرست"
+          aria-label="حذف پوشه از فهرست" onClick={()=>setRemove(root)}><FolderMinus size={16}/>حذف از فهرست</button>
       </div>)}
     </div>}
+    {remove && <Dialog title="حذف پوشه از فهرست" close={()=>{if (!busy) setRemove(undefined);}}>
+      <p className="file-path" dir="ltr">{remove.path}</p>
+      <p>این مسیر از فهرست پوشه‌های برنامه حذف می‌شود. پوشهٔ اصلی و فایل‌های آن روی دیسک دست‌نخورده می‌مانند. اتصال پوشه‌های دیگر تغییری نمی‌کند.</p>
+      <p>برای اتصال دوباره می‌توانید همین مسیر را اضافه کنید. برای توقف موقت از «قطع اتصال» استفاده کنید.</p>
+      <div className="actions">
+        <button className="secondary" disabled={busy} onClick={()=>setRemove(undefined)}>انصراف</button>
+        <button className="primary" disabled={busy} onClick={()=>sources({action:'remove',id:remove.id,confirmed:true})}>
+          <FolderMinus size={16}/>فقط از فهرست حذف شود</button>
+      </div>
+    </Dialog>}
   </Dialog>;
 }
 
@@ -134,17 +148,14 @@ export function Favorite({photo, toggle}: {photo: Photo; toggle: (p: Photo) => v
   </button>;
 }
 
-export function DetailDialog({photo, offline, windows, toggle, saved, locate, close, pick, point}: {
-  offline: boolean;
-  photo: Photo; windows: boolean; toggle: (p: Photo) => void; saved: (p: Photo) => void; locate: () => void; close: () => void;
-  pick: () => void; point?: [number, number];
+export function DetailDialog({photo, offline, windows, toggle, archive, locate, close}: {
+  offline: boolean; archive: ArchiveAction;
+  photo: Photo; windows: boolean; toggle: (p: Photo) => void; locate: () => void; close: () => void;
 }) {
-  const [lon, setLon] = useState((point?.[1] ?? photo.lon)?.toString() ?? '');
-  const [lat, setLat] = useState((point?.[0] ?? photo.lat)?.toString() ?? '');
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
   const demo = photo.sample !== null;
-  async function action(name: 'location'|'copy'|'reveal') {
+  async function action(name: 'copy'|'reveal') {
     try {
       setError('');
       if (name === 'copy') {
@@ -152,30 +163,26 @@ export function DetailDialog({photo, offline, windows, toggle, saved, locate, cl
         setCopied(true);
       }
       if (name === 'reveal') await api('reveal', {id: photo.id});
-      if (name === 'location') {
-        const updated = await api<Photo>('location', {id:photo.id, lon:normalizeNumbers(lon), lat:normalizeNumbers(lat)});
-        saved(updated);
-      }
     } catch (e) {setError((e as Error).message);}
   }
   return <Dialog title={photo.name} wide close={close}>
     <div className="details">
       <div className="large-preview"><Preview offline={offline} photo={photo} large/><Favorite photo={photo} toggle={toggle}/></div>
       <div className="metadata">
-        <h3><MapPin size={19}/>{[photo.country, photo.region].filter(Boolean).join('، ') || 'بدون موقعیت'}</h3>
+        <h3><MapPin size={19}/>{photo.mappable && [photo.country, photo.region].filter(Boolean).join('، ') || 'بدون موقعیت ثبت‌شده'}</h3>
         <dl>
-          {photo.lat !== null && photo.lon !== null && <>
-            <dt>{photo.manual ? 'مختصات دستی' : 'مرکز تصویر'}</dt>
+          {photo.mappable && photo.lat !== null && photo.lon !== null && <>
+            <dt>مرکز تصویر</dt>
             <dd dir="ltr">{photo.lat.toFixed(5)}, {photo.lon.toFixed(5)}</dd>
           </>}
           <dt>تاریخ فایل</dt><dd>{faDate(photo.date)}</dd>
           {!demo && <>
-            {photo.nearby && photo.distance_m!=null && !photo.manual && <>
+            {photo.nearby && photo.distance_m!=null && photo.mappable && <>
               <dt>نزدیک‌ترین نام ثبت‌شده</dt><dd>{photo.nearby} · {num(Math.round(photo.distance_m))} متر تا مرکز تصویر</dd>
             </>}
             <dt>پوشش ابر</dt><dd>{cloudLabel(photo)}</dd>
             <dt>زمین‌مرجع فایل</dt><dd>{photo.geo_state === 'failed' ? 'خطای خواندن' :
-              photo.manual ? 'فقط نقطهٔ دستی' : photo.geo_state === 'native' ? 'دارد' :
+              photo.mappable ? 'دارد' :
               photo.geo_state === 'invalid' ? 'نامعتبر' : 'ندارد'}</dd>
             <dt>سیستم مختصات</dt><dd dir="ltr">{photo.crs || '—'}</dd>
             {photo.resolution !== null && <><dt>اندازه تقریبی پیکسل</dt><dd>{num(photo.resolution)} متر</dd></>}
@@ -186,23 +193,15 @@ export function DetailDialog({photo, offline, windows, toggle, saved, locate, cl
         </dl>
         {demo && <p>تصویر و اطلاعات این نمونه برای نمایش امکانات برنامه شبیه‌سازی شده‌اند.</p>}
         {photo.error && <p className="error">{photo.error}</p>}
-        {photo.lat !== null && <button className="secondary full" onClick={locate}><LocateFixed size={16}/> نمایش روی نقشه</button>}
+        {photo.mappable && <button className="secondary full" onClick={locate}><LocateFixed size={16}/> نمایش روی نقشه</button>}
         {!demo && <>
-          {!!photo.width && (photo.lat === null || !!photo.manual) &&
-            <form onSubmit={e => {e.preventDefault(); action('location');}}>
-              <div className="fields">
-                <label>عرض جغرافیایی<input dir="ltr" required placeholder="35.68" value={lat} onChange={e => setLat(e.target.value)}/></label>
-                <label>طول جغرافیایی<input dir="ltr" required placeholder="51.41" value={lon} onChange={e => setLon(e.target.value)}/></label>
-              </div>
-              <div className="actions">
-                <button type="button" className="secondary" onClick={pick}>انتخاب روی نقشه</button>
-                <button className="primary">ثبت نقطه در فهرست</button>
-              </div>
-            </form>}
+          {!photo.mappable && <p>موقعیت معتبر در دسترس نیست. این تصویر روی نقشه یا کره نمایش داده نمی‌شود.</p>}
+          <button className="secondary full" onClick={()=>archive({photo,action:'report'})}><FileText size={16}/>گزارش بررسی تصویر</button>
           <p dir="ltr" className="file-path">{photo.path}</p>
           <div className="actions">
             {windows && <button className="secondary" onClick={() => action('reveal')}><ArrowUpLeft size={15}/> نمایش در پوشه</button>}
             <button className="secondary" onClick={() => action('copy')}>{copied ? <Check size={15}/> : <Copy size={15}/>} کپی مسیر</button>
+            <button className="secondary" onClick={()=>archive({photo,action:'hide'})}><EyeOff size={16}/>پنهان کردن از آرشیو</button>
           </div>
         </>}
         {error && <p className="error">{error}</p>}
@@ -216,6 +215,9 @@ export function Help({close}: {close: () => void}) {
     <p>نسخهٔ برنامه <bdi dir="ltr">v{version}</bdi></p>
     <h3>افزودن آرشیو</h3>
     <p>از «افزودن پوشه» برای معرفی مسیر محلی یا اشتراکی استفاده کنید. هنگام شروع برنامه و در حین کار، افزودن، حذف و تغییر نام فایل‌ها خودکار در آرشیو منعکس می‌شود. اگر اتصال قطع شود، فهرست قبلی حفظ و اتصال دوباره بررسی می‌شود. آرشیو نمونه مستقل است.</p>
+    <h3>مدیریت تصاویر و پوشه‌ها</h3>
+    <p>روی تصویر در گالری یا فهرست راست‌کلیک کنید تا گزارش بررسی را بخوانید، تصویر را پنهان کنید یا در ویندوز، محل آن را باز کنید. «بدون مختصات» برای بررسی تصویرهایی است که مکان معتبر ندارند. این تصاویر روی نقشه یا کره دیده نمی‌شوند.</p>
+    <p>برای برگرداندن تصویر، «پنهان‌شده‌ها» را در کتابخانه باز کنید. از مرورگر نمی‌توان فایل اصلی را حذف کرد. برای کنار گذاشتن یک پوشه از فهرست به «افزودن پوشه» بروید. پوشه و فایل‌های آن روی دیسک می‌مانند.</p>
     <h3>گالری و میز کار</h3>
     <p>در «آرشیو من» گالری را باز کنید. با نوار پایین یا ورود شمارهٔ تصویر به بخش دیگری از آرشیو بروید. خط زمان از تاریخ ثبت استفاده می‌کند. اگر تاریخ ثبت مشخص نباشد، تصویر در انتهای فهرست می‌آید. در فیلترها نام کامل سنجنده را بنویسید. جست‌وجوی بالای گالری بخشی از نام سنجنده را نیز می‌یابد.</p>
     <p>با «ذخیره» از فیلترهای فعلی یک مجموعهٔ هوشمند بسازید. وضعیت بازبینی به نسخهٔ هر فایل مربوط است و در همهٔ صف‌ها اعمال می‌شود. در «سلامت آرشیو» می‌توانید بررسی محتوای فایل‌های احتمالاً یکسان را شروع یا متوقف کنید.</p>

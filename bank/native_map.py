@@ -12,7 +12,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
-from . import catalog
+from . import catalog, facets, native_boundaries
 from .basemap import Basemap
 from .geo import DATA
 from .native_gallery import fa
@@ -184,6 +184,7 @@ class Map(QWidget):
         self.db = db
         self.basemap = Basemap(db.parent)
         self.show_vectors = True
+        self.countries = self.provinces = True
         self.reduced_motion = False
         self.motion = QVariantAnimation(self)
         self.motion.setDuration(160)
@@ -220,6 +221,10 @@ class Map(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName("نقشهٔ آفلاین")
         self.setCursor(Qt.OpenHandCursor)
+
+    def load_boundaries(self, settings):
+        self.countries = settings.value("map/countries", True, type=bool)
+        self.provinces = settings.value("map/provinces", True, type=bool)
 
     def close_map(self):
         self.motion.stop()
@@ -337,10 +342,10 @@ class Map(QWidget):
 
     def display_source(self, row):
         self.cancel_pixels()
-        self.source_row = row
+        self.source_row = row if row and facets.reliable(row) else None
         self.raster_image = None
         self.update()
-        if row:
+        if self.source_row:
             self.request.start()
             self.raster_status.emit("خواندن تصویر…", True)
 
@@ -494,10 +499,16 @@ class Map(QWidget):
         self.catalog_only = False
         archive = self.planet.archive
         vectors = self.show_vectors and z >= 7
+        countries, provinces = self.countries, self.provinces
+        blocked = tuple(QRectF(child.geometry()).adjusted(-3, -3, 3, 3) for child in self.children()
+                        if isinstance(child, QWidget) and child.isVisible())
         basemap = self.basemap
         # Input is the clipped WGS84 viewport; don't stretch polar letterboxes.
         left, south, right, north = bounds
         ratio = min(self.devicePixelRatioF(), 4096 / max(w, h), math.sqrt(8_000_000 / (w*h)))
+        # Keep the physical samples on high-DPI screens all the way to
+        # paintEvent, under the same bounded frame budget as the raster.
+        canvas = round(w * ratio), round(h * ratio)
         size = (max(1, int((right - left) * scale * ratio)),
                 max(1, int((north - south) * scale * ratio)))
 
@@ -512,7 +523,7 @@ class Map(QWidget):
                         send((im, (a, b), scale, catalog.markers(db, params), title))
 
             # A change in the catalog or filters doesn't require another map decode.
-            if reuse and reuse[1:] == ((a, b), scale) and reuse[0].size().toTuple() == (w, h):
+            if reuse and reuse[1:] == ((a, b), scale) and reuse[0].size().toTuple() == canvas:
                 return finish(reuse[0], self.base_title)
             info = basemap.info()
             warning = info["error"]
@@ -522,7 +533,8 @@ class Map(QWidget):
                 warning, background = str(exc), None
             if stop.is_set():
                 return
-            im = QImage(w, h, QImage.Format_RGB32)
+            im = QImage(*canvas, QImage.Format_RGB32)
+            im.setDevicePixelRatio(ratio)
             im.fill(QColor("#071525"))
             p = QPainter(im)
             try:
@@ -546,6 +558,13 @@ class Map(QWidget):
                         title = "© OpenStreetMap contributors • ODbL  ·  " + title
                         if archive:
                             title = "Protomaps  ·  " + title
+                if countries or provinces:
+                    try:
+                        native_boundaries.draw(p, bounds, xy, scale, countries, provinces, stop, blocked)
+                    except (OSError, KeyError, ValueError):
+                        warning = warning or "مرزهای محلی بارگذاری نشد"
+                    if "Natural Earth" not in title:
+                        title += "  ·  Natural Earth"
                 if warning:
                     title = "نقشهٔ جایگزین  ·  " + title + "  ·  " + warning
             finally:
@@ -567,15 +586,16 @@ class Map(QWidget):
             p.fillRect(self.rect(), QColor("#071525"))
             if self.base:
                 im, (a, b), s = self.base
-                pos = self.xy(a - im.width() / 2 / s, b + im.height() / 2 / s)
+                size = im.deviceIndependentSize()
+                pos = self.xy(a - size.width() / 2 / s, b + size.height() / 2 / s)
                 if 0.1 < self.scale / s < 12:
                     p.setRenderHint(QPainter.SmoothPixmapTransform, s != self.scale)
                     p.drawImage(
                         QRectF(
                             pos.x(),
                             pos.y(),
-                            im.width() * self.scale / s,
-                            im.height() * self.scale / s,
+                            size.width() * self.scale / s,
+                            size.height() * self.scale / s,
                         ),
                         im,
                     )

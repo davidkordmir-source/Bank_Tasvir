@@ -14,7 +14,7 @@ export function Landscape({board}:{board:(Photo & {available:boolean})[]}) {
   const [busy,setBusy] = useState(false);
   const [result,setResult] = useState<Result>();
   const [error,setError] = useState('');
-  const scenes = board.filter(p=>p.available && !p.manual && !p.error && !!p.crs);
+  const scenes = board.filter(p=>p.available && p.mappable && !!p.crs);
   async function run() {
     setResult(undefined); setError(''); setBusy(true);
     try {

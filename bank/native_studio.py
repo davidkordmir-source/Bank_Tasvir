@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import catalog, districts, quality, studio
+from .facets import reliable
 from .native_board import Board
 from .native_catalogue import Health, Inspector, SearchOptions, picker, set_choice
 from .native_display import Detached, LinkedView
@@ -110,7 +111,8 @@ class Studio(Detached):
         self.queues.setAccessibleName("صف‌های کل آرشیو")
         self.queue_btns = {}
         for kind, caption in (("duplicates", "همسان"), ("failed", "خطای خواندن"), ("missing", "بدون مختصات"),
-                              ("cloudy", "ابری"), ("estimated", "احتمال ابر"), ("unknown", "ابر نامعلوم")):
+                              ("cloudy", "ابری"), ("estimated", "احتمال ابر"), ("unknown", "ابر نامعلوم"),
+                              ("hidden", "پنهان")):
             btn = QPushButton(caption)
             btn.setCheckable(True)
             btn.setFixedHeight(32)
@@ -149,6 +151,10 @@ class Studio(Detached):
         self.swipe.hide()
         slots.addWidget(self.swipe)
         self.grid = ContactSheet(self)
+        self.grid.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.grid.customContextMenuRequested.connect(self.context_menu)
+        QShortcut("Delete", self.grid, activated=lambda: self.host.archive.remove(self, self.item),
+                  context=Qt.WidgetShortcut)
         self.grid.selected.connect(self.select)
         self.grid.activated.connect(self.open_photo)
         self.grid.counted.connect(self.counted)
@@ -166,6 +172,23 @@ class Studio(Detached):
         self.saved.setText("" if narrow else "مجموعه‌های هوشمند")
         self.inspector.setFixedWidth(264 if narrow else 298)
         self.inspector.photo.setVisible(self.height() > 670 and self.mode != self.TIME)
+
+    def context_menu(self, pos):
+        index = self.grid.at(pos)
+        if 0 <= index < self.grid.count:
+            self.grid.choose(index)
+            self.file_menu(self.grid.viewport().mapToGlobal(pos))
+
+    def file_menu(self, position=None):
+        if not self.item:
+            return
+        menu = QMenu(self)
+        item = self.item
+        menu.addAction("نمای اصلی ۱:۱", lambda: self.open_photo(item)).setEnabled(readable(item))
+        self.host.archive.add_actions(menu, self, item)
+        button = self.inspector.file_actions
+        menu.exec(position or button.mapToGlobal(button.rect().bottomLeft()))
+        menu.deleteLater()
 
     def focus_search(self):
         if self.mode >= self.BOARD:
@@ -422,7 +445,7 @@ class Studio(Detached):
         self.reference.setVisible(self.mode == self.TIME)
         self.detach_btn.setEnabled(self.mode != self.HEALTH or bool(self.linked))
         self.message((
-            "با کلیدهای جهت مرور کنید. دوبار کلیک برای نمایش ۱:۱",
+            "دوبار کلیک برای نمایش ۱:۱ • راست‌کلیک برای مسیر، گزارش و مدیریت تصویر",
             "از راست به چپ • تاریخ برداشت نامشخص در انتهای ترتیب زمانی • خاکستری در مقایسه یعنی دادهٔ مشترک نداریم.",
             "بازبینی به نسخهٔ فعلی فایل در همهٔ صف‌ها مربوط است. فایل‌ها تغییر نمی‌کنند.",
             "یادداشت‌ها با تعویض تصویر ذخیره می‌شوند. گزارش مستقل از اینترنت باز می‌شود.",
@@ -465,8 +488,7 @@ class Studio(Detached):
 
     def show_time(self):
         self.reference.setText("لغو مرجع" if self.ref else "انتخاب مرجع")
-        self.reference.setEnabled(bool(self.ref or (self.item and self.item.get("has_outline") and
-                                                       not self.item.get("error"))))
+        self.reference.setEnabled(bool(self.ref or reliable(self.item)))
         if not self.item:
             self.title.clear()
             self.stage.view([])
@@ -475,14 +497,14 @@ class Studio(Detached):
             if self.item["root_id"] in self.grid.offline or self.ref and self.ref["root_id"] in self.grid.offline:
                 raise ValueError("ارتباط با پوشه برقرار نیست. اطلاعات آرشیو حفظ شده است.")
             current = self.host.row(self.item["id"])
-            if self.ref and self.ref["id"] != current["id"]:
+            if self.ref and self.ref["id"] != current["id"] and reliable(current):
                 first = self.host.row(self.ref["id"])
-                if key(first)[:4] != key(self.ref)[:4]:
+                if not reliable(first) or key(first)[:4] != key(self.ref)[:4]:
                     raise ValueError("تصویر مرجع تغییر کرده است. دوباره انتخاب کنید.")
                 self.title.setText("چپ  " + self.caption(first) + "    |    راست  " + self.caption(current))
                 self.stage.view([first, current])
             else:
-                self.title.setText("تصویر هم‌پوشان دیگری را انتخاب کنید." if self.ref else self.caption(current))
+                self.title.setText("تصویر هم‌پوشان دیگری را انتخاب کنید." if self.ref and reliable(current) else self.caption(current))
                 self.stage.view([current] if readable(current) else [], current["error"])
             self.title.setToolTip(tooltip(self.title.text()))
         except ValueError as exc:

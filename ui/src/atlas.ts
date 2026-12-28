@@ -74,7 +74,7 @@ export function relief() {
 
 const styles = [
   {color:'#ddedf1',weight:1.25,opacity:.84},
-  {color:'#ffe2ae',weight:1.65,opacity:.95,dashArray:'6 3'},
+  {color:'#ffe1a3',weight:1.55,opacity:.98},
   {color:'#65d1ee',weight:1.15,opacity:.9},
   {color:'#63c4ef',weight:1.05,opacity:.87},
 ];
@@ -90,17 +90,23 @@ function decode(line: number[]): L.LatLngTuple[] {
   return points;
 }
 
-function cells(map: L.Map) {
+export type Borders = {countries:boolean; provinces:boolean};
+
+function cells(map: L.Map, borders:Borders) {
   const view = map.getBounds();
   const zoom = map.getZoom();
   const z = zoom < 2.5 ? 0 : zoom < 4.5 ? 2 : zoom < 6.5 ? 4 : 5;
   const size = 180 / 2**z;
   const names = [];
+  const physical = !map.getContainer().classList.contains('satellite-base');
+  const boundaries = borders.countries || (borders.provinces && zoom >= 4.5);
   for (let y=Math.max(0, Math.floor((90-view.getNorth())/size));
     y<Math.min(2**z, Math.ceil((90-view.getSouth())/size)); y++) {
     for (let x=Math.max(0, Math.floor((view.getWest()+180)/size));
       x<Math.min(2**(z+1), Math.ceil((view.getEast()+180)/size)); x++) {
-      names.push('/atlas/v/'+z+'/'+x+'/'+y+'.json');
+      const id = z+'/'+x+'/'+y+'.json';
+      if (physical) names.push('/atlas/v/'+id);
+      if (boundaries) names.push('/atlas/b/'+id);
     }
   }
   return names;
@@ -108,30 +114,47 @@ function cells(map: L.Map) {
 
 // Keep the old vector layer during a zoom, then replace only changed cells.
 // The browser caches compressed tiles independently of catalog queries.
-export function addLinework(map: L.Map, onError: () => void) {
-  const pane = map.createPane('cartography');
-  pane.style.zIndex = '350';
-  pane.style.pointerEvents = 'none';
-  const renderer = L.canvas({pane:'cartography',padding:.25}).addTo(map);
+export function addLinework(map: L.Map, settings:()=>Borders, onError: () => void) {
+  function surface(name:string,index:number) {
+    const pane = map.createPane(name);
+    pane.style.zIndex = String(index);
+    pane.style.pointerEvents = 'none';
+    return {pane,renderer:L.canvas({pane:name,padding:.25}).addTo(map)};
+  }
+  const {renderer} = surface('cartography',350);
+  const local = surface('province',377);
+  const national = surface('country',378);
   const shown = new Map<string,L.LayerGroup>();
   let pending: AbortController | undefined;
   async function redraw() {
     pending?.abort();
     const controller = new AbortController();
     pending = controller;
-    const wanted = cells(map);
+    const borders = settings();
+    local.pane.hidden = !borders.provinces || map.getZoom()<4.5;
+    national.pane.hidden = !borders.countries;
+    const wanted = cells(map, borders);
     try {
       const added = await Promise.all(wanted.filter(name => !shown.has(name)).map(async name => {
         const response = await fetch(name,{signal:controller.signal});
         if (!response.ok) throw new Error();
         const data: number[][][] = await response.json();
         const group = L.layerGroup();
+        const boundary = name.startsWith('/atlas/b/');
+        const overview = name.split('/')[3]==='0';
         data.forEach((lines,i) => {
-          const overview = name.startsWith('/atlas/v/0/');
-          if (!lines.length || (i === 3 && overview)) return;
-          const points = lines.map(decode);
+          if (!lines.length || (!boundary && (i === 1 || (i === 3 && overview)))) return;
+          const points = lines.filter(line=>line.length>=4).map(decode);
           const options = {renderer,interactive:false,smoothFactor:.55};
-          if (i < 2) L.polyline(points, {...options, color:'#142735',weight:i===1 ? 3.3 : 2.4,opacity:.76}).addTo(group);
+          if (boundary) {
+            const edge = {...options, renderer:i ? local.renderer : national.renderer,
+              dashArray:i ? '4 4' : undefined};
+            L.polyline(points,{...edge,color:'#0b2031',weight:i ? 2.6 : overview ? 2 : 3.1,opacity:.76}).addTo(group);
+            L.polyline(points,{...edge,color:i ? '#c0f1ff' : '#ffe1a3',
+              weight:i ? 1.2 : overview ? 1 : 1.55,opacity:.98}).addTo(group);
+            return;
+          }
+          if (i===0) L.polyline(points,{...options,color:'#142735',weight:2.4,opacity:.76}).addTo(group);
           const style = {...styles[i]};
           if (overview) style.weight *= .72;
           if (i >= 2 && name.startsWith('/atlas/v/2/')) style.opacity = .55;
@@ -149,7 +172,7 @@ export function addLinework(map: L.Map, onError: () => void) {
       if (!controller.signal.aborted) onError();
     }
   }
-  map.on('moveend',redraw);
+  map.on('moveend basemapchange boundarychange',redraw);
   void redraw();
-  return () => {pending?.abort(); map.off('moveend',redraw);};
+  return () => {pending?.abort(); map.off('moveend basemapchange boundarychange',redraw);};
 }

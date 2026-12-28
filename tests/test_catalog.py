@@ -69,8 +69,10 @@ class CatalogTest(unittest.TestCase):
         with catalog.connection(self.database) as db:
             self.assertEqual(catalog.results(db, {"view": "favorites"})["items"][0]["region"], "هرمزگان")
             manual = catalog.results(db, {"bbox": "2,48,3,49"})
-            self.assertEqual(manual["count"], 1)
-            self.assertEqual(geometry(manual["items"][0]), {"type": "Point", "coordinates": [2.32, 48.88]})
+            self.assertEqual(manual["count"], 0)
+            pinned = catalog.results(db, {"view":"missing"})["items"][0]
+            self.assertEqual(pinned["manual"], 1)
+            self.assertIsNone(geometry(pinned))
             self.assertEqual(catalog.results(db, {"demo": "1"})["count"], 12)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM footprints").fetchone()[0], 15)
 

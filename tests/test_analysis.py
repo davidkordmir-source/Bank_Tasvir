@@ -93,16 +93,20 @@ class AreaTests(unittest.TestCase):
             records += [record(31,0,1,12), record(32,0,1,8,"2023-01-01"), record(33,0,1,8),
                         record(34,0,1,8,"2030-01-01","mtime"), record(35,0,1,None),
                         dict(record(36,0,1), manual=1), record(37,1,2)]
+            for r in records:
+                r.update(geo_state="native", crs="EPSG:4326",
+                         outline=shp.to_geojson(shp.box(r["west"],r["south"],r["east"],r["north"])))
             catalog.save_images(db, records)
             params = {"sort":"best"}
             catalog.select_area(db, params, shp.box(0,0,1,1))
             result = catalog.results(db, params)
-            self.assertEqual(result["count"], 36)
+            self.assertEqual(result["count"], 35)
             self.assertEqual([r["name"] for r in result["items"][:5]],
                              ["33.tif","32.tif","34.tif","31.tif","35.tif"])
             self.assertEqual(result["items"][5]["coverage"], 50)
             last = catalog.results(db, dict(params, page=2))["items"][-1]
-            self.assertIsNone(last["coverage"])
+            self.assertEqual(last["coverage"],50)
+            self.assertFalse(any(i["manual"] for i in catalog.results(db,dict(params,page=2))["items"]))
 
 
 def decode(image):

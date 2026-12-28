@@ -33,7 +33,7 @@ MAX_SHAPES = 512
 MAX_BOXES = 8192
 WGS = "EPSG:4326"
 BAD = "تصویر زمین‌مرجع فعالی برای این نما در دسترس نیست."
-ELIGIBLE = studio.ACTIVE+" AND manual IS NOT 1 AND geo_state='native' AND outline IS NOT NULL"
+ELIGIBLE = studio.ACTIVE+" AND "+catalog.facets.MAP_OK
 LARGE = "برای رسترهای بزرگ از بزرگ‌نمایی بیشتر یا هرم داخلی استفاده کنید."
 
 
@@ -221,7 +221,7 @@ def candidates(db,body,target,offline,stop):
         check(stop)
         part = ids[i:i+256]
         query = f"""SELECT * FROM images NOT INDEXED WHERE id IN ({','.join('?'*len(part))})
-                AND {where} AND manual IS NOT 1 AND geo_state='native' AND outline IS NOT NULL"""
+                AND {where} AND {ELIGIBLE}"""
         for r in db.execute(query,[*part,*args]):
             if r["root_id"] not in blocked:
                 if len(matches)==MAX_SHAPES:

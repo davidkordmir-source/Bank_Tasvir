@@ -207,7 +207,7 @@ class Gallery(QListWidget):
         self.clear()
         for row in self.host.items:
             item = QListWidgetItem(row["name"])
-            item.setToolTip(row["name"] + "\n" + details(row))
+            item.setToolTip(tooltip(row["name"] + "\n" + details(row)))
             item.setSizeHint(QSize(142, self.height() - 14))
             self.addItem(item)
         self.schedule()
@@ -271,7 +271,7 @@ class Gallery(QListWidget):
         if len(self.cache) > 48:
             self.cache.popitem(last=False)
         if isinstance(pic, str):
-            self.item(i).setToolTip(pic)
+            self.item(i).setToolTip(tooltip(pic))
         self.viewport().update()
         self.host.table.viewport().update()
 

@@ -3,7 +3,7 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {
   PanelsTopLeft, GalleryVerticalEnd, Orbit, ArrowDownToLine, ArrowDownWideNarrow, ChevronDown, ChevronLeft, ChevronRight, CircleHelp,
-  Cloud, CloudSun, ImageOff, PenLine, Scan as Draw, Settings2, Database, FolderPlus, Globe2, HardDrive, Images, LayoutGrid, List, MapPin, MapPinOff,
+  Cloud, CloudSun, Eye, EyeOff, ImageOff, PenLine, Scan as Draw, Settings2, Database, FolderPlus, Globe2, HardDrive, Images, LayoutGrid, List, MapPin, MapPinOff,
   Menu, PanelRightClose, RefreshCw, Search, SlidersHorizontal, Star, X, LocateFixed, CalendarDays, ShieldCheck,
 } from 'lucide-react';
 import {AnalysisBar, CardAnalysis, CompareDialog, GapDialog, Project} from './Analysis';
@@ -16,6 +16,7 @@ import {api, Bounds, cloudLabel, Counts, Country, faDate, Filters, groupCountrie
 import '@fontsource-variable/vazirmatn';
 import './style.css';
 import {Studio} from './Studio';
+import {ArchiveDialog, archiveMenu, ArchiveRequest} from './Archive';
 import {GlobeDialog} from './Globe';
 import {Workbench} from './Workbench';
 import {Coordinate, Coordinates} from './Coordinates';
@@ -83,8 +84,8 @@ function App() {
   const [destination, setDestination] = useState<Bounds | null>(null);
   const [timePick,setTimePick]=useState(false);
   const [place,setPlace]=useState<Place>();
-  const [pickFor, setPickFor] = useState<Photo | null>(null);
-  const [point, setPoint] = useState<[number,number]>();
+  const [archive,setArchive] = useState<ArchiveRequest>();
+  const hiddenReview = filters.view === 'hidden';
   const [exportOpen, setExportOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const input = useRef<HTMLInputElement>(null);
@@ -97,6 +98,13 @@ function App() {
   const pairVersion = pair.map(photoVersion).join(',');
 
   function update(patch: Partial<Filters>) {
+    if (patch.view && patch.view !== filters.view) setResult(undefined);
+    if (patch.view === 'hidden') {
+      setTimePick(false);
+      setExpanded(false);
+      setHighlighted(undefined);
+      setExportOpen(false);
+    }
     setFilters(current => ({...current, ...patch}));
     setPage(1);
     setFocus(null);
@@ -253,7 +261,7 @@ function App() {
 
   useEffect(() => {
     // Selected images can be outside the current page or filters.
-    const selected = [detail, focus, pickFor, ...pair].filter((p): p is Photo => !!p && p.sample === null);
+    const selected = [detail, focus, ...pair].filter((p): p is Photo => !!p && p.sample === null);
     const controller = new AbortController();
     for (const id of new Set(selected.map(p => p.id))) {
       api<Photo>('item?id=' + id, undefined, controller.signal).then(sync).catch(error => {
@@ -264,26 +272,34 @@ function App() {
         if (controller.signal.aborted) return;
         if (detail?.id === id) {
           setDetail(current => current === detail ? photo : current);
-          if (!photo) setPoint(undefined);
         }
-        if (pickFor?.id === id) setPickFor(current => current === pickFor ? photo : current);
-        if (focus?.id === id && (!photo || photoVersion(photo) !== photoVersion(focus)))
-          setFocus(current => current === focus ? photo : current);
+        if (focus?.id === id && (!photo?.mappable || photoVersion(photo) !== photoVersion(focus)))
+          setFocus(current => current === focus ? photo?.mappable ? photo : null : current);
         if (pair.some(p => p.id === id)) {
-          const valid = photo && photo.lon !== null && !photo.manual && !photo.error && photo.crs;
+          const valid = photo?.mappable && photo.crs;
           setPair(current => current.flatMap(p => p.id !== id ? [p] : valid ? [photo] : []));
           if (!valid) setDialog(d => d === 'compare' || d === 'change' ? '' : d);
         }
       }
     }
     return () => controller.abort();
-  }, [scan?.revision]);
+  }, [revision]);
 
   async function start(path: string) {
     const state = await api<Scan>('scan', {path});
     setScan({...state, windows: !!scan?.windows, phase:'running'});
     setDialog('');
     changeArchive(false);
+  }
+  function archiveChanged(id:number,hidden:boolean) {
+    setArchive(undefined);
+    setResult(undefined);
+    setDetail(p=>p?.id===id?null:p);
+    setFocus(p=>p?.id===id?null:p);
+    setHighlighted(undefined);
+    setPair(items=>items.filter(p=>p.id!==id));
+    setNotice(hidden?'تصویر پنهان شد. در «پنهان‌شده‌ها» می‌توانید آن را بازگردانید.':'تصویر به آرشیو برگشت.');
+    refresh();
   }
   function toggle(photo: Photo) {
     api<Photo>('favorite', {id: photo.id, favorite: !photo.favorite}).then(updated => {
@@ -318,7 +334,7 @@ function App() {
         <button className="secondary studio-link" title="گالری و میز کار" onClick={()=>setDialog('studio')}>
           <GalleryVerticalEnd size={18}/><span>گالری و میز کار</span>
         </button>
-        <button className="secondary globe-link" title="کرهٔ سه‌بعدی" onClick={()=>setDialog('globe')}>
+        <button className="secondary globe-link" disabled={hiddenReview} title="کرهٔ سه‌بعدی" onClick={()=>setDialog('globe')}>
           <Orbit size={18}/><span>کرهٔ سه‌بعدی</span>
         </button>
         {!demo && summary?.roots.some(r=>r.enabled)
@@ -327,7 +343,7 @@ function App() {
           </button>
           : <div className="offline"><ShieldCheck size={16}/> حالت آفلاین</div>}
         <div className="export-options" onBlur={e => {if (!e.currentTarget.contains(e.relatedTarget)) setExportOpen(false);}}>
-          <button className="secondary export" title="خروجی نتایج" onClick={() => setExportOpen(!exportOpen)}><ArrowDownToLine size={17}/><span>خروجی</span></button>
+          <button className="secondary export" disabled={hiddenReview} title="خروجی نتایج" onClick={() => setExportOpen(!exportOpen)}><ArrowDownToLine size={17}/><span>خروجی</span></button>
           {exportOpen && <div className="menu">
             <a download href={'/api/export?' + query} onClick={() => setExportOpen(false)}>فهرست CSV</a>
             <a download href={'/api/export?format=geojson&' + query} onClick={() => setExportOpen(false)}>پوشش GeoJSON</a>
@@ -344,7 +360,7 @@ function App() {
         {(Object.keys(views) as Filters['view'][]).map(view => {
           if (demo && !['all','favorites','missing'].includes(view)) return null;
           const Icon = {all: Images, favorites: Star, missing: MapPinOff, cloudy:Cloud,
-            estimated:CloudSun, unknown:CircleHelp, failed:ImageOff}[view];
+            estimated:CloudSun, unknown:CircleHelp, failed:ImageOff, hidden:EyeOff}[view];
           const count = view === 'all' ? summary?.total : summary?.[view];
           const selected = !project?.path && !filters.country && filters.view === view;
           return <button key={view} data-view={view} className={selected ? 'active' : ''} aria-current={selected ? 'page' : undefined}
@@ -353,7 +369,7 @@ function App() {
           </button>;
         })}
       </section>
-      {!demo && <button className="draw-region" disabled={timePick || !!pickFor}
+      {!demo && <button className="draw-region" disabled={timePick || hiddenReview}
         onClick={()=>{setHiddenMap(false); setMobileMenu(false); setDrawRequest(n=>n+1);}}>
         <Draw size={17}/> محدودهٔ تازه روی نقشه</button>}
       {!demo && <DistrictTree items={summary?.districts ?? []} current={project?.path}
@@ -372,22 +388,16 @@ function App() {
         <button className="help" onClick={() => setDialog('help')}><CircleHelp size={17}/> راهنمای برنامه <kbd>F1</kbd></button>
       </div>
     </aside>
-    <main className={expanded ? 'expanded' : hiddenMap ? 'no-map' : ''}>
-      {demo !== undefined && <AtlasMap drawRequest={drawRequest} windows={!!scan?.windows} categories={{items:summary?.districts ?? [],saved}} query={query} onProject={loadProject} bbox={filters.bbox} project={project?.geometry} focus={focus} expanded={expanded}
+    <main className={expanded ? 'expanded' : hiddenMap || hiddenReview ? 'no-map' : ''}>
+      {demo !== undefined && <AtlasMap drawRequest={drawRequest} windows={!!scan?.windows} categories={{items:summary?.districts ?? [],saved}}
+        query={hiddenReview ? 'view=missing&demo=0' : query} onProject={loadProject} bbox={filters.bbox} project={project?.geometry} focus={focus} expanded={expanded}
         pin={pin} clearPin={()=>setPin(undefined)} coordinates={()=>setDialog('coordinates')}
-        destination={destination} highlighted={highlighted} onHighlight={setHighlighted} picking={!!pickFor||timePick} timePick={timePick} onPick={(latlng,radius) => {
-          if(timePick) {
-            setTimePick(false);
-            if(latlng && radius) {
-              setPlace({lat:latlng.lat,lon:latlng.lng,radius});
-              setDialog('time');
-            }
-            return;
+        destination={destination} highlighted={highlighted} onHighlight={setHighlighted} picking={timePick} timePick={timePick} onPick={(latlng,radius) => {
+          setTimePick(false);
+          if(latlng && radius) {
+            setPlace({lat:latlng.lat,lon:latlng.lng,radius});
+            setDialog('time');
           }
-          setPoint(latlng && [Number(latlng.lat.toFixed(7)), Number(latlng.lng.toFixed(7))]);
-          setDetail(pickFor);
-          setPickFor(null);
-          setExpanded(false);
         }}
         onExpand={() => setExpanded(!expanded)} onArea={bbox => update({bbox})}
         onOpen={id => api<Photo>('item?id=' + id).then(setDetail).catch(showError)} onError={setNotice}/>}
@@ -400,14 +410,14 @@ function App() {
             <h2 title={title}>{title}</h2><span aria-live="polite">{num(result?.count ?? 0)} تصویر</span>
             {active && <button className="clear" title="حذف محدودیت‌ها" onClick={() => update(initial)}><X size={14}/>{area ? 'محدوده' : 'پاک کردن'}</button>}
           </div>
-          <AnalysisBar area={area} demo={!!demo} pair={pair} clear={() => setPair([])} show={name=>{
+          {!hiddenReview && <AnalysisBar area={area} demo={!!demo} pair={pair} clear={() => setPair([])} show={name=>{
               if(name==='time'){setHiddenMap(false);setTimePick(true);}
               else setDialog(name);
             }}
-            error={setNotice} load={loadProject}/>
+            error={setNotice} load={loadProject}/>}
           <div className="spacer"/>
-          <button className="plain map-toggle" onClick={() => setHiddenMap(!hiddenMap)} title={hiddenMap ? 'نمایش نقشه' : 'پنهان کردن نقشه'}>
-            <PanelRightClose className={hiddenMap ? 'closed' : ''} size={17}/></button>
+          {!hiddenReview && <button className="plain map-toggle" onClick={() => setHiddenMap(!hiddenMap)} title={hiddenMap ? 'نمایش نقشه' : 'پنهان کردن نقشه'}>
+            <PanelRightClose className={hiddenMap ? 'closed' : ''} size={17}/></button>}
           <button className={'secondary filters' + (hasFilters ? ' selected' : '')} title="فیلتر" onClick={() => setDialog('filter')}><SlidersHorizontal size={16}/><span>فیلتر</span></button>
           <div className="secondary sort"><ArrowDownWideNarrow size={16}/><span>{sorts[sort]}</span><ChevronDown size={14}/>
             <select aria-label="مرتب‌سازی" value={sort} onChange={e => {setSort(e.target.value as keyof typeof sorts); setPage(1);}}>
@@ -420,6 +430,8 @@ function App() {
           </div>
         </div>
         <div ref={gallery} className="gallery">
+          {hiddenReview && <p className="archive-hint"><EyeOff size={17}/>این فهرست فقط تصاویر پنهانِ پوشه‌های متصل را نشان می‌دهد. برای دیدن گزارش روی نام تصویر بزنید.</p>}
+          {filters.view==='missing' && !demo && <p className="archive-hint"><MapPinOff size={17}/>این تصاویر موقعیت معتبر ندارند و روی نقشه یا کره دیده نمی‌شوند. برای بررسی علت، گزارش تصویر را باز کنید.</p>}
           {area && !demo && <div className="district-banner">
             <div><b>{project?.path?.split(' / ').join(' ← ') || 'محدودهٔ انتخابی'}</b>
               {project?.path ? 'عضویت براساس اشتراک مساحتی است.' : 'برای دسترسی دوباره به تصاویر این محدوده، آن را نام‌گذاری کنید.'}</div>
@@ -444,9 +456,20 @@ function App() {
               : !running && <button className="primary" onClick={() => setDialog('import')}><FolderPlus size={17}/> افزودن پوشه</button>}
           </div>}
           <div className={list ? 'cards list' : 'cards'}>
-            {result?.items.map(photo => <article key={photo.id} className={photo.id === highlighted ? 'linked' : ''}
-              onMouseEnter={()=>setHighlighted(photo.id)} onMouseLeave={()=>setHighlighted(undefined)}
-              onFocus={()=>setHighlighted(photo.id)} onBlur={()=>setHighlighted(undefined)}>
+            {result?.items.map(photo => hiddenReview ?
+              <article key={photo.id} className="hidden-photo" onContextMenu={e=>archiveMenu(e,photo,setArchive)}>
+                <button className="card" title="گزارش بررسی تصویر" onClick={()=>setArchive({photo,action:'report'})}>
+                  <div className="caption">
+                    <strong dir="auto">{photo.name}</strong>
+                    <span dir="ltr" title={photo.path}>{photo.path}</span>
+                  </div>
+                </button>
+                <button className="compare-toggle restore-file" onClick={()=>setArchive({photo,action:'restore'})}>
+                  <Eye size={16}/>بازگردانی به آرشیو</button>
+              </article> : <article key={photo.id} className={photo.id === highlighted ? 'linked' : ''}
+              onContextMenu={e=>archiveMenu(e,photo,setArchive)}
+              onMouseEnter={()=>setHighlighted(photo.mappable ? photo.id : undefined)} onMouseLeave={()=>setHighlighted(undefined)}
+              onFocus={()=>setHighlighted(photo.mappable ? photo.id : undefined)} onBlur={()=>setHighlighted(undefined)}>
               <button className="card" onClick={() => setDetail(photo)}>
                 <div className="thumb"><Preview offline={offline(photo)} photo={photo}/>
                   {!demo && !list && photo.cloud_pct != null && <span className="cloud-chip" title={cloudLabel(photo)}>
@@ -455,14 +478,14 @@ function App() {
                 </div>
                 <div className="caption">
                   <strong dir="auto" title={photo.name}>{photo.name}</strong>
-                  <span><MapPin size={14}/>{photo.country || 'بدون موقعیت'}{photo.region && '، ' + photo.region}{photo.nearby && !photo.manual && ' · نزدیک ' + photo.nearby}</span>
+                  <span><MapPin size={14}/>{photo.mappable && photo.country || 'بدون موقعیت'}{photo.mappable && photo.region && '، ' + photo.region}{photo.mappable && photo.nearby && ' · نزدیک ' + photo.nearby}</span>
                 </div>
                 <time dateTime={photo.date}><CalendarDays size={13}/>{faDate(photo.date)}</time>
               </button>
               <CardAnalysis key={[project?.key,filters.bbox,photoVersion(photo)].join(':')} photo={photo} area={area} pair={pair}
                 selection={{project:project?.key ?? '', bbox:filters.bbox}} toggle={p =>
                 setPair(prev => prev.some(item => item.id === p.id) ? prev.filter(item => item.id !== p.id) : [...prev,p])}/>
-              {photo.lon !== null && <button className="card-locate" title="یافتن روی نقشه"
+              {photo.mappable && <button className="card-locate" title="یافتن روی نقشه"
                 onClick={()=>{setHiddenMap(false); setFocus({...photo});}}><LocateFixed size={16}/></button>}
               <Favorite photo={photo} toggle={toggle}/>
             </article>)}
@@ -476,15 +499,17 @@ function App() {
       </div>
     </main>
     {dialog === 'coordinates' && <Coordinates previous={pin} close={()=>setDialog('')} go={p=>{
+      if (hiddenReview) update(initial);
       setHiddenMap(false);setMobileMenu(false);setPin({...p});setDialog('');
     }}/>}
     {dialog === 'workbench' && <Workbench summary={summary} revision={revision}
-      photos={demo ? [] : result?.items ?? []} focus={demo ? undefined : focus ?? undefined}
+      photos={demo || hiddenReview ? [] : result?.items ?? []} focus={demo || hiddenReview ? undefined : focus ?? undefined}
       project={project?.key.startsWith('district:') ? project.key : undefined} area={filters.bbox}
       close={()=>setDialog('')} open={setDetail} sources={()=>setDialog('import')} refresh={refresh}/>}
-    {dialog === 'globe' && <GlobeDialog photos={result?.items ?? []} close={()=>setDialog('')}
+    {dialog === 'globe' && !hiddenReview && <GlobeDialog photos={result?.items.filter(p=>p.mappable) ?? []} close={()=>setDialog('')}
       open={photo=>{setDialog('');setDetail(photo);}}/>}
-    {dialog === 'studio' && <Studio summary={summary} demo={!!demo} filters={filters} project={project} revision={revision}
+    {dialog === 'studio' && <Studio archive={setArchive} reviewHidden={()=>{setDialog('');update({...initial,view:'hidden'});}}
+      summary={summary} demo={!!demo} filters={hiddenReview ? initial : filters} project={project} revision={revision}
       offline={offline} open={setDetail} close={()=>setDialog('')} sources={()=>setDialog('import')}/>}
     {dialog === 'region' && <NamedRegionDialog items={summary?.districts ?? []} project={project} bbox={filters.bbox}
       close={()=>setDialog('')} done={p=>{
@@ -507,11 +532,14 @@ function App() {
     {dialog === 'gaps'  && <GapDialog query={query} close={() => setDialog('')}/>}
     {dialog === 'compare' && <CompareDialog key={pairVersion} pair={pair} close={() => setDialog('')}/>}
     {dialog === 'help' && <Help close={() => setDialog('')}/>}
-    {detail && <DetailDialog photo={detail} offline={offline(detail)} windows={!!scan?.windows} toggle={toggle} point={point}
-      pick={() => {setDialog(''); setPickFor(detail); setDetail(null); setHiddenMap(false); setExpanded(true);}}
-      saved={p => {setDetail(p); setPoint(undefined); refresh();}}
-      close={() => {setDetail(null); setPoint(undefined);}}
-      locate={() => {setDialog('');setFocus({...detail}); setHiddenMap(false); setDetail(null); setPoint(undefined);}}/>}
+    {detail && <DetailDialog photo={detail} offline={offline(detail)} windows={!!scan?.windows} toggle={toggle}
+      archive={setArchive} close={() => setDetail(null)}
+      locate={() => {
+        if (hiddenReview) update(initial);
+        setDialog('');setFocus({...detail});setHiddenMap(false);setDetail(null);
+      }}/>}
+    {archive && <ArchiveDialog request={archive} windows={!!scan?.windows} close={()=>setArchive(undefined)}
+      changed={archiveChanged}/>}
     {notice && <button className="notice" role="status" onClick={() => setNotice('')}>{notice}<X size={15}/></button>}
   </div>;
 }

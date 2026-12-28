@@ -153,8 +153,9 @@ class Observations(unittest.TestCase):
     def test_spatial_limits_with_100k_rows(self):
         self.db.executescript("""
             WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<100000)
-            INSERT INTO images(root_id,name,path,west,south,east,north,crs,acquired)
-            SELECT 1,i||'.tif',i||'.tif',10,10,11,11,'EPSG:4326','2022-01-01' FROM seq;
+            INSERT INTO images(root_id,name,path,west,south,east,north,crs,acquired,geo_state,lon,lat,outline)
+            SELECT 1,i||'.tif',i||'.tif',10,10,11,11,'EPSG:4326','2022-01-01','native',10.5,10.5,
+                '{"type":"Polygon","coordinates":[[[10,10],[11,10],[11,11],[10,11],[10,10]]]}' FROM seq;
         """)
         with patch.object(obs,"read",side_effect=ValueError("offline")) as reader:
             self.assertEqual(len(obs.history(self.db,POINT,budget())["items"]),4)

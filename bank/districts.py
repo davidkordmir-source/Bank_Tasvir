@@ -118,9 +118,9 @@ def overlap(geom, image, area):
 
 def existing(db, geom, area, check=lambda: None):
     west, south, east, north = geom.bounds
-    rows = db.execute("""SELECT id,outline FROM images WHERE id IN
+    rows = db.execute(f"""SELECT id,outline FROM images WHERE id IN
         (SELECT image_id FROM footprints WHERE east>? AND west<? AND north>? AND south<?)
-        AND root_id>0 AND absent=0 AND NOT coalesce(manual,0) AND error IS NULL AND crs!='' AND outline IS NOT NULL""",
+        AND {facets.LOCATED}""",
         (west, east, south, north))
     shp.prepare(geom)
     for index, row in enumerate(rows):
@@ -217,10 +217,10 @@ def refresh(db, rows):
     if not db.execute("SELECT 1 FROM districts LIMIT 1").fetchone():
         return
     for row in rows:
-        image_id = db.execute("SELECT id FROM images WHERE path=?", (row["path"],)).fetchone()[0]
+        image_id, located = db.execute(f"SELECT id,{facets.LOCATED} FROM images WHERE path=?",
+                                       (row["path"],)).fetchone()
         db.execute("DELETE FROM district_images WHERE image_id=?", (image_id,))
-        if (not row.get("outline") or not row.get("crs") or row.get("manual")
-                or row.get("error") or not row.get("root_id")):
+        if not located:
             continue
         w,s,e,n = (row[k] for k in ("west","south","east","north"))
         bounds = "east>? AND west<?" if w <= e else "(east>? OR west<?)"

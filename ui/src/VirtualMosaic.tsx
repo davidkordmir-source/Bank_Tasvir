@@ -29,7 +29,7 @@ function areaBounds(text:string):Bounds|undefined {
 }
 
 export function VirtualMosaic({summary,revision,photos,area,project,active,choose,sources}:Props) {
-  const available=photos.filter(p=>p.geo_state==='native'&&!p.manual);
+  const available=photos.filter(p=>p.mappable && p.geo_state==='native');
   const home=areaBounds(area);
   const [district,setDistrict]=useState(project ?? '');
   const [scene,setScene]=useState<number|undefined>(available[0]?.id);
