@@ -35,7 +35,7 @@ from . import quality
 from .facets import reliable
 from .geo import DATA
 from .native_basemap import BasemapControls
-from .native_gallery import TEAL, Cards, Gallery, fa, icon
+from .native_gallery import TEAL, Cards, Gallery, fa, icon, tooltip
 from .native_map import Map
 from .native_theme import THEMES, apply
 from .native_ui import Worker
@@ -223,11 +223,13 @@ class Workspace(BasemapControls):
                                     "کارگاه پردازش و پشتیبان‌گیری  •  Ctrl+Shift+W", "mode")
         self.ortho_btn = action("ارتوفوتو", "Images", self.open_ortho,
                                 "تولید ارتوفوتو و موزاییک  •  Ctrl+Shift+U", "mode")
+        self.resolution_btn = action("افزایش وضوح", "Maximize2", self.open_resolution,
+                                     "افزایش وضوح  •  Ctrl+Shift+R", "mode")
         self.globe_btn = action("کرهٔ سه‌بعدی", "Earth", self.open_globe, kind="mode")
         self.cartography_btn = action("کارتوگرافی", "Layers", self.open_cartography, kind="mode")
         self.mode_titles = {b: b.text() for b in (
             self.base_btn, self.image_btn, self.compare_btn, self.studio_btn, self.workbench_btn, self.ortho_btn,
-            self.globe_btn, self.cartography_btn)}
+            self.resolution_btn, self.globe_btn, self.cartography_btn)}
         row(modes, *self.mode_titles, spacing=3)
         self.offline, offline = page(spacing=0)
         self.offline.setParent(self.header)
@@ -432,7 +434,7 @@ class Workspace(BasemapControls):
 
     def set_credit(self, text):
         self.credit.setText(text)
-        self.credit.setToolTip(text)
+        self.credit.setToolTip(tooltip(text))
 
     def render_message(self, text, busy):
         self.raster_label.setToolTip(text)
@@ -619,6 +621,8 @@ class Workspace(BasemapControls):
         self.source_note.setWordWrap(True)
         layout.addWidget(self.source_note)
         layout.addWidget(action("انتخاب نقشه از فایل", "FolderOpen", self.choose_basemap, kind="primary"))
+        self.tile_folder_btn = action("پوشهٔ کاشی  ·  XYZ / TMS", "FolderTree", self.choose_tile_folder)
+        layout.addWidget(self.tile_folder_btn)
         row(
             layout,
             action("ماهواره‌ای جهان", "Earth", lambda: self.select_basemap("")),
@@ -777,6 +781,7 @@ class Workspace(BasemapControls):
             ("Ctrl+Shift+G", self.open_studio),
             ("Ctrl+Shift+W", self.open_workbench),
             ("Ctrl+Shift+U", self.open_ortho),
+            ("Ctrl+Shift+R", self.open_resolution),
             ("Ctrl+Shift+J", self.open_coordinates),
             ("Ctrl+Return", self.compare_flow),
             ("F1", self.help),
@@ -972,14 +977,15 @@ class Workspace(BasemapControls):
         self.subtitle.setVisible(not compact)
         self.offline.setGeometry(gap, 0, 210, bar_h)
         # Keep all tools reachable at the desktop minimum size.
-        narrow = w < 1260
+        narrow = w < 1380
         for btn, title in self.mode_titles.items():
             caption = (not narrow or (w >= 850 and btn is self.ortho_btn)
                        or (w >= 920 and btn is self.workbench_btn)
-                       or (w >= 1030 and btn is self.studio_btn))
+                       or (w >= 1030 and btn is self.resolution_btn)
+                       or (w >= 1140 and btn is self.studio_btn))
             btn.setText(title if caption else "")
             btn.setMinimumWidth(0 if caption else 37)
-        mode_width = min(w - 450, 580 if narrow else 920)
+        mode_width = min(w - 436, 700 if narrow else 1050)
         self.modes.setGeometry((w - mode_width) // 2, (bar_h - 42) // 2, mode_width, 42)
         self.ribbon.setGeometry(0, h - footer, w, footer)
         self.scale_text.setVisible(w >= 980)

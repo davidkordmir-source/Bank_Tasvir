@@ -18,3 +18,4 @@ mapbox-vector-tile==2.3.0 --hash=sha256:26fd6c376f977786cf59269bb2415266509d84ee
 protobuf==7.37.1 --hash=sha256:95e9203bdda228df098d4edee78602d00d31939189cddebd488e2c3990834cc8
 pyclipper==1.4.0 --hash=sha256:d4b2d7c41086f1927d14947c563dfc7beed2f6c0d9af13c42fe3dcdc20d35832
 shiboken6==6.8.3 --hash=sha256:bca3a94513ce9242f7d4bbdca902072a1631888e0aa3a8711a52cc5dbe93588f
+opencv-contrib-python-headless==4.14.0.94 --hash=sha256:498ee35b13a4f1274564634d4d45ed19edd7949db8b548b84fcbabacc54aa2ed

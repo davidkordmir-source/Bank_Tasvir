@@ -1,27 +1,25 @@
-"""Read-only raster MBTiles. The archive is data, never executable SQL or URLs."""
-
-import io
-import math
+"""Read-only local SQLite tile packages. No SQL views, URLs or attached databases."""
+from contextlib import contextmanager
 import sqlite3
 import time
-from contextlib import contextmanager
 
-import numpy as np
-from PIL import Image
-from rasterio.transform import from_bounds
-
-from .basemap import display, extent, intersection
 from .safety import regular_file
+from .tiles import BAD_SCHEME, MAX_BLOB, Matrix, Pyramid, WORLD, decode, mercator, to_degrees, web_bounds
 
-MAX_LAT = 85.0511287798066
-HALF = 20037508.342789244
-MAX_BLOB = 4 * 1024**2
-INVALID = "بستهٔ MBTiles باید دارای جدول‌های عادی و کاشی تصویری PNG، JPEG یا WebP باشد."
+INVALID = "بستهٔ MBTiles باید جدول‌های عادی tiles و metadata و کاشی تصویری PNG، JPEG یا WebP داشته باشد."
 
 
 @contextmanager
-def database(path):
-    db = sqlite3.connect(regular_file(path).as_uri()+"?mode=ro&immutable=1", uri=True, timeout=1)
+def database(path, required=("tiles", "metadata"), error=INVALID, gpkg=False):
+    # Immutable databases must be complete, checkpointed snapshots.
+    path = regular_file(path)
+    for suffix in ("-wal", "-journal"):
+        if path.with_name(path.name+suffix).exists():
+            raise ValueError("بستهٔ کاشی در حال ویرایش یا ناتمام است. ابتدا یک کپی مستقل و بسته‌شده بسازید.")
+    try:
+        db = sqlite3.connect(path.as_uri()+"?mode=ro&immutable=1", uri=True, timeout=1)
+    except sqlite3.Error as exc:
+        raise ValueError(error) from exc
     try:
         db.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
         db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_BLOB+4096)
@@ -35,111 +33,85 @@ def database(path):
         db.execute("PRAGMA cache_size=-2048")
         deadline = time.monotonic()+2
         db.set_progress_handler(lambda: int(time.monotonic() > deadline), 2000)
-        tables = {row[1] for row in db.execute("PRAGMA main.table_list") if row[2] == "table"}
-        if not {"metadata", "tiles"} <= tables:
-            raise ValueError(INVALID)
+        names = set(required)
+        if gpkg and db.execute("PRAGMA application_id").fetchone()[0] not in (0x47504b47, 0x47503130, 0x47503131):
+            raise ValueError(error)
+        tables = {row[1] for row in db.execute("PRAGMA main.table_list") if row[2] == "table" and row[1] in names}
+        if tables != names:
+            raise ValueError(error)
 
         def authorize(operation, table, column, schema, origin):
             if origin is None and (operation == sqlite3.SQLITE_SELECT or
-                                   operation == sqlite3.SQLITE_READ and table in {"tiles", "metadata"}):
+                                   operation == sqlite3.SQLITE_READ and table in names and schema == "main"):
                 return sqlite3.SQLITE_OK
             return sqlite3.SQLITE_DENY
 
         db.set_authorizer(authorize)
         yield db
     except sqlite3.Error as exc:
-        raise ValueError(INVALID) from exc
+        raise ValueError(error) from exc
     finally:
         db.close()
 
 
-def decode(blob):
-    if not isinstance(blob, bytes) or len(blob) > MAX_BLOB:
-        raise ValueError(INVALID)
-    try:
-        with Image.open(io.BytesIO(blob), formats=["PNG", "JPEG", "WEBP"]) as tile:
-            if (tile.size not in {(256, 256), (512, 512)} or getattr(tile, "is_animated", False)):
-                raise ValueError(INVALID)
-            return tile.convert("RGBA")
-    except (OSError, Image.DecompressionBombError) as exc:
-        raise ValueError(INVALID) from exc
-
-
-def cell(view, n):
-    w, s, e, north = view
-
-    def y(lat):
-        return (1-math.asinh(math.tan(math.radians(lat)))/math.pi) * n/2
-
-    return (max(0, math.floor((w+180)*n/360)), max(0, math.floor(y(north))),
-            min(n, math.ceil((e+180)*n/360)), min(n, math.ceil(y(s))))
-
-
-class Tiles:
+class Tiles(Pyramid):
     kind = "MBTiles"
 
-    def __init__(self, path):
+    def __init__(self, path, scheme="auto"):
         self.path = path
         with database(path) as db:
             meta = {}
-            for key, value in db.execute("SELECT name,value FROM metadata LIMIT 256"):
-                if not isinstance(key, str) or not isinstance(value, str):
+            for i, (key, value) in enumerate(db.execute("SELECT name,value FROM metadata LIMIT 257")):
+                if i == 256 or not isinstance(key, str) or not isinstance(value, str):
                     raise ValueError(INVALID)
-                if key in {"format", "bounds", "scheme", "minzoom", "maxzoom"}:
+                key = key.lower()
+                if key in {"format", "bounds", "scheme", "crs", "srs", "projection"}:
                     if key in meta or len(value) > 256:
                         raise ValueError(INVALID)
-                    meta[key] = value
-            if meta.get("format", "").lower() not in {"png", "jpg", "jpeg", "webp", ""}:
+                    meta[key] = value.strip()
+            fmt = meta.get("format", "").lower()
+            if fmt not in {"png", "jpg", "jpeg", "webp", ""}:
                 raise ValueError(INVALID)
-            scheme = meta.get("scheme", "tms").lower()
-            if scheme not in {"tms", "xyz"}:
-                raise ValueError(INVALID)
-            self.invert = scheme == "tms"
-            world = (-180, -MAX_LAT, 180, MAX_LAT)
-            self.bounds = world
-            if "bounds" in meta:
-                self.bounds = extent(intersection(extent(list(map(float, meta["bounds"].split(",")))), world))
-            first = db.execute("SELECT zoom_level,tile_data FROM tiles ORDER BY zoom_level LIMIT 1").fetchone()
+            self.format = "JPEG" if fmt == "jpg" else fmt.upper() or None
+            mercator(meta)
+            declared = meta.get("scheme", "").lower()
+            self.scheme = scheme if scheme != "auto" else declared or "tms"
+            self.scheme_source = "manual" if scheme != "auto" else "metadata" if declared else "standard"
+            if self.scheme not in {"tms", "xyz"}:
+                raise ValueError(BAD_SCHEME)
+            first = db.execute("SELECT zoom_level,tile_column,tile_row,tile_data FROM tiles ORDER BY zoom_level LIMIT 1").fetchone()
             if not first:
                 raise ValueError(INVALID)
-            self.size = decode(first[1]).width
-            self.low = first[0]
-            self.high = db.execute("SELECT zoom_level FROM tiles ORDER BY zoom_level DESC LIMIT 1").fetchone()[0]
-            if not (type(self.low) is type(self.high) is int and 0 <= self.low <= self.high <= 24):
+            low, x, y, blob = first
+            size = decode(blob, self.format).width
+            high = db.execute("SELECT zoom_level FROM tiles ORDER BY zoom_level DESC LIMIT 1").fetchone()[0]
+            if not (type(low) is type(high) is type(x) is type(y) is int and
+                    0 <= low <= high <= 24 and 0 <= x < 2**low and 0 <= y < 2**low):
                 raise ValueError(INVALID)
+            self.levels(Matrix.web(z, size) for z in range(low, high+1) if db.execute(
+                "SELECT zoom_level FROM tiles WHERE zoom_level=? LIMIT 1", (z,)).fetchone())
+            if "bounds" in meta:
+                self.bounds = web_bounds(meta["bounds"])
+            else:
+                # The least detailed populated matrix is a useful initial fit.
+                rows = db.execute("SELECT tile_column,tile_row FROM tiles WHERE zoom_level=? LIMIT 4097", (low,)).fetchall()
+                if len(rows) > 4096:
+                    self.bounds, self.coverage = WORLD, "world-fallback"
+                else:
+                    n = 2**low
+                    if any(type(a) is not int or not 0 <= a < n for xy in rows for a in xy):
+                        raise ValueError(INVALID)
+                    xs, ys = zip(*[(x, n-1-y if self.invert else y) for x, y in rows])
+                    self.bounds = to_degrees(low, min(xs), min(ys), max(xs)+1, max(ys)+1)
+                    self.coverage = "coarsest"
 
-    def render(self, view, width, height, stop):
-        area = intersection(view, self.bounds)
-        if not area:
-            return None
-        target = math.ceil(math.log2(360*width/(self.size*(view[2]-view[0]))))
+    @contextmanager
+    def reader(self):
         with database(self.path) as db:
-            for z in range(max(self.low, min(self.high, target)), self.low-1, -1):
-                count = 2**z
-                x0, y0, x1, y1 = cell(area, count)
-                pixels = (x1-x0)*(y1-y0)*self.size**2
-                if pixels <= 0 or pixels > 12*1024**2 or (x1-x0)*(y1-y0) > 128:
-                    continue
-                mosaic = None
-                for x in range(x0, x1):
-                    for y in range(y0, y1):
-                        if stop.is_set():
-                            return None
-                        row = db.execute("""SELECT tile_data FROM tiles WHERE zoom_level=?
-                                            AND tile_column=? AND tile_row=? LIMIT 1""",
-                                         (z, x, count-1-y if self.invert else y)).fetchone()
-                        if row is None:
-                            continue
-                        tile = decode(row[0])
-                        if tile.width != self.size:
-                            raise ValueError(INVALID)
-                        if mosaic is None:
-                            mosaic = Image.new("RGBA", ((x1-x0)*self.size, (y1-y0)*self.size))
-                        mosaic.paste(tile, ((x-x0)*self.size, (y-y0)*self.size))
-                if mosaic is not None:
-                    step = 2*HALF/count
-                    transform = from_bounds(x0*step-HALF, HALF-y1*step, x1*step-HALF, HALF-y0*step,
-                                            mosaic.width, mosaic.height)
-                    return display(np.moveaxis(np.asarray(mosaic), 2, 0), transform, "EPSG:3857",
-                                   view, width, height)
-        return None
+            def lookup(z, x, y):
+                data = db.execute("""SELECT tile_data FROM tiles WHERE zoom_level=?
+                                    AND tile_column=? AND tile_row=? LIMIT 2""", (z, x, y)).fetchall()
+                if len(data) > 1:
+                    raise ValueError(INVALID)
+                return decode(data[0][0], self.format) if data else None
+            yield lookup

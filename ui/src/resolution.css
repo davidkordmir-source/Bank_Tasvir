@@ -1,0 +1,29 @@
+.sr .sr-modes {grid-template-columns:repeat(3,minmax(0,1fr))}
+.sr-modes button {flex-direction:column;line-height:1.55}
+.sr-factor {margin-top:12px}
+.sr-factor button {font-size:16px}
+.sr .sr-guidance {margin:9px 0}
+.sr .ortho-actions {padding-block:5px}
+.sr-plate {display:grid;place-items:center;min-height:180px;padding:12px;background:#081624}
+.sr-photo {
+  position:relative;touch-action:pan-y;cursor:ew-resize;user-select:none;max-width:100%;
+  background:repeating-conic-gradient(#1b3548 0 25%,#0f2235 0 50%) 0 0/24px 24px
+}
+.sr-photo img {display:block;max-height:min(44vh,640px);max-width:100%;pointer-events:none}
+.sr-photo img+img {position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
+.sr-photo i {display:block;position:absolute;top:0;bottom:0;border-left:2px solid #ecfffc;pointer-events:none}
+.sr-photo i svg {
+  color:white;background:#114a47;border:2px solid #ecfffc;border-radius:50%;width:32px;height:32px;
+  position:absolute;top:50%;transform:translate(-53%,-50%);padding:5px;box-shadow:0 1px 5px #0006
+}
+.sr-cut strong {flex-shrink:0;white-space:nowrap}
+.sr-cut {background:#081624;padding:3px 20px 12px;color:#c5d5e4}
+.sr .sr-cut input {min-width:0;flex:1;background:none;border:none;cursor:ew-resize}
+.sr-detail {margin-block:12px}
+.sr-files {border-top:var(--wb-border);padding-top:10px}
+.sr-files svg {vertical-align:middle}
+@media (max-width:420px) {
+  .sr .sr-modes button {font-size:11px}
+  .sr .ortho-stage header strong {font-size:11px}
+  .sr .ortho-stage header h2 {font-size:14px}
+}

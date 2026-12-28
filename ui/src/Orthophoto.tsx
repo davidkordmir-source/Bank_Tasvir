@@ -8,7 +8,7 @@ import './orthophoto.css';
 
 type Mode = 'rpc'|'ortho';
 type Output = 'tif'|'jp2'|'ecw';
-type Formats = {jp2:boolean;ecw:boolean;jp2_help:string;ecw_help:string;
+export type Formats = {jp2:boolean;ecw:boolean;jp2_help:string;ecw_help:string;
   jp2_write:boolean;ecw_write:boolean;jp2_write_help:string;ecw_write_help:string};
 type Product = {
   width:number; height:number; epsg:number; pixel:number; coverage:number; overlap:number; preview:string; path:string; check_file?:string;
@@ -22,14 +22,14 @@ type Job = {
 const tiff = (p:Photo)=>/\.(?:tiff?|geotiff|btf|tf8)$/i.test(p.name);
 const jpeg2000 = (p:Photo)=>/\.(?:jp2|j2k|j2c|jpc)$/i.test(p.name);
 const ecw = (p:Photo)=>/\.ecw$/i.test(p.name);
-const available = (p:Photo,formats?:Formats)=>tiff(p)||(jpeg2000(p)&&formats?.jp2)||(ecw(p)&&formats?.ecw);
+export const available = (p:Photo,formats?:Formats)=>tiff(p)||(jpeg2000(p)&&formats?.jp2)||(ecw(p)&&formats?.ecw);
 const located = (p:Photo)=>p.mappable && !!p.crs;
 const inputName = (p:Photo)=>p.name+' · '+num(p.bands)+' باند · '+(located(p)?p.crs:'بدون تبدیل مکانی معتبر')+' · '+p.path;
 const precision = new Intl.NumberFormat('fa-IR',{maximumSignificantDigits:6});
-const eligible = (p:Photo)=>p.sample==null&&(tiff(p)||jpeg2000(p)||ecw(p))&&(!p.error||p.geo_state==='missing');
+export const eligible = (p:Photo)=>p.sample==null&&(tiff(p)||jpeg2000(p)||ecw(p))&&(!p.error||p.geo_state==='missing');
 const phaseName = {idle:'آماده',running:'در حال پردازش',done:'تکمیل شد',failed:'ناموفق',cancelled:'لغو شد'};
 
-function FormatGuide({formats}:{formats:Formats}) {
+export function FormatGuide({formats}:{formats:Formats}) {
   return <details className="ortho-formats">
     <summary>
       <span><bdi>TIFF</bdi> فعال</span>
@@ -46,7 +46,7 @@ function FormatGuide({formats}:{formats:Formats}) {
 }
 
 // Search explicitly, page by page. Keep selected scenes available across searches.
-function ArchiveSearch({change,formats}:{change:(rows:Photo[])=>void;formats?:Formats}) {
+export function ArchiveSearch({change,formats}:{change:(rows:Photo[])=>void;formats?:Formats}) {
   const [term,edit]=useState(''), [applied,setApplied]=useState('');
   const [results,setResults]=useState<Results>(), [busy,setBusy]=useState(false), [error,setError]=useState('');
   const search=async(q:string,page:number)=>{

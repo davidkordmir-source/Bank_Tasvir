@@ -31,9 +31,9 @@ def inflate(data, limit):
     return result
 
 
-def directory(data):
+def directory(data, compressed=True):
     # Four compact uint64 columns instead of tens of thousands of Python objects.
-    raw = inflate(data,MAX_BLOCK)
+    raw = inflate(data,MAX_BLOCK) if compressed else data
     cursor = 0
 
     def integer():

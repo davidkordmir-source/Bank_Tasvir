@@ -75,7 +75,7 @@ class Window(RegionControls, Workspace, QMainWindow):
         self.items = []
         self.studio = None
         self.workbench = None
-        self.ortho_dialog = None
+        self.ortho_dialog = self.resolution_dialog = None
         self.goto_dialog = None
         self.build_workspace()
         self.reload()
@@ -123,6 +123,17 @@ class Window(RegionControls, Workspace, QMainWindow):
             self.workbench = Workbench(self)
         self.workbench.present()
 
+    def open_resolution(self):
+        from .native_resolution import Resolution
+        if self.resolution_dialog is None:
+            self.resolution_dialog = Resolution(self)
+        dialog = self.resolution_dialog
+        if dialog.isMinimized():
+            dialog.showNormal()
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
     def open_ortho(self):
         from .native_ortho import Orthophoto
         if self.ortho_dialog is None:
@@ -162,6 +173,7 @@ class Window(RegionControls, Workspace, QMainWindow):
             "Ctrl+S ذخیره یا مدیریت محدوده • پس از رسم کادر، انتخاب شیپ یا GeoJSON\n"
             "Ctrl+T ظاهر  •  Ctrl+I تصویر روی نقشه  •  F11 تمام‌صفحه  •  Esc بستن پنل یا توقف\n"
             "Ctrl+Shift+G استودیوی آرشیو، خط زمان، بازبینی، میز کار و سلامت پوشه‌ها\n"
+            "Ctrl+Shift+R افزایش وضوح تک‌تصویری، چندتصویری و علمی\n"
             "Ctrl+Shift+U تولید ارتوفوتو، موزاییک و کنترل کیفیت\n"
             "Ctrl+Shift+W کارگاه پردازش  •  Ctrl+Shift+J رفتن به مختصات و تبدیل محلی\n"
             "Ctrl+B پنل  •  Ctrl+G گالری  •  Ctrl+F جست‌وجو  •  Alt+1/2/3 آرشیو، لایه‌ها، تحلیل\n"
@@ -783,6 +795,8 @@ class Window(RegionControls, Workspace, QMainWindow):
             self.goto_dialog.close()
         if self.workbench:
             self.workbench.close()
+        if self.resolution_dialog:
+            self.resolution_dialog.close()
         if self.ortho_dialog:
             self.ortho_dialog.close()
         self.settings.setValue("sidebar", not self.panel.isHidden())

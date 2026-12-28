@@ -370,6 +370,8 @@ class Scanner:
         self.maintenance = recovery.Maintenance(self)
         from .orthophoto import Service
         self.ortho = Service(self)
+        from .resolution import Service as ResolutionService
+        self.resolution = ResolutionService(self)
 
     def track(self,identifier,**values):
         with self.lock:
@@ -448,6 +450,7 @@ class Scanner:
             self.stop.set()
             threads = [*self.watchers.values(), self.worker, self.duplicates.thread]
         self.ortho.close()
+        self.resolution.close()
         self.batch.close()
         self.maintenance.close()
         deadline = time.monotonic() + 1

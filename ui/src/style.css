@@ -281,6 +281,7 @@ dialog.wide {width:min(94vw,1000px)}
 .dialog-content input, .dialog-content select {display:block;width:100%;margin-top:6px; height:42px; font-size:13px}
 .dialog-content .input-row input {margin:0}
 .input-row, .fields, .actions, .progress span, .source-list>div {display:flex;align-items:center;gap:10px}
+.dialog-content .map-file-actions {margin-top:9px;flex-wrap:wrap}
 .fields label {flex:1;min-width:0}
 .actions {margin-top:18px;flex-wrap:wrap}
 .report, .progress, .source-list {margin-top:22px; border-top:1px solid var(--line);padding-top:18px}

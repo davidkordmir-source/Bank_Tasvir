@@ -36,7 +36,7 @@ dialog.wb {
 }
 .wb-bar h2 {font-size:17px;white-space:nowrap;margin-left:clamp(12px,3vw,65px)}
 .wb-bar h2 svg {color:var(--mint)}
-.wb-tabs {gap:4px;padding:4px;background:#091726;border:var(--wb-border);border-radius:13px}
+.wb-tabs {overflow-x:auto;scrollbar-width:thin;gap:4px;padding:4px;background:#091726;border:var(--wb-border);border-radius:13px}
 .wb-tabs button {font-size:14px;padding:7px 13px;color:var(--soft);border-radius:9px}
 .wb-tabs button:hover,.wb-presets button:hover {background:#193248;color:white}
 .wb-tabs button[aria-pressed=true] {color:#72f6d2;background:#123d40;font-weight:650;box-shadow:inset 0 0 0 1px #235757}

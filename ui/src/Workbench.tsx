@@ -1,15 +1,16 @@
 import {useEffect, useRef, useState} from 'react';
-import {Calculator as FormulaIcon, DatabaseBackup, LayoutDashboard, ListChecks, MountainSnow, PanelsTopLeft, Scan, X} from 'lucide-react';
+import {Calculator as FormulaIcon, DatabaseBackup, Maximize2, LayoutDashboard, ListChecks, MountainSnow, PanelsTopLeft, Scan, X} from 'lucide-react';
 import {api, Photo, Summary} from './model';
 import {DockContext, Layouts, useLayout} from './Docks';
 import {VirtualMosaic} from './VirtualMosaic';
 import {Calculator} from './Calculator';
+import {Resolution} from './Resolution';
 import {Orthophoto} from './Orthophoto';
 import {Maintenance, Queue, useQueue} from './Operations';
 import './workbench.css';
 
 const tabs = [
-  ['mosaic','موزاییک مجازی',Scan],['ortho','تولید ارتوفوتو',MountainSnow],['calculator','ماشین‌حساب',FormulaIcon],
+  ['mosaic','موزاییک مجازی',Scan],['ortho','تولید ارتوفوتو',MountainSnow],['resolution','افزایش وضوح',Maximize2],['calculator','ماشین‌حساب',FormulaIcon],
   ['batch','صف پردازش',ListChecks],['maintenance','پشتیبان و نمایه',DatabaseBackup],
 ] as const;
 type Page = typeof tabs[number][0];
@@ -29,9 +30,11 @@ export function Workbench({summary,revision,photos,focus,project,area,close,open
   const [error,setError] = useState('');
   const queue = useQueue(page==='batch');
   const [hasOrtho,setHasOrtho] = useState(false);
+  const [hasResolution,setHasResolution] = useState(false);
   const [hasCalc,setHasCalc] = useState(false);
   const show = (tab:Page)=>{
     if (tab==='ortho') setHasOrtho(true);
+    if (tab==='resolution') setHasResolution(true);
     if (tab==='calculator') setHasCalc(true);
     setPage(tab);setError('');
   };
@@ -79,6 +82,10 @@ export function Workbench({summary,revision,photos,focus,project,area,close,open
       </div>
       {hasOrtho && <div className="wb-page" hidden={page!=='ortho'}>
         <Orthophoto active={page==='ortho'} photos={[...photos,...real,...(catalog?.board.filter(p=>p.available) ?? [])]}
+          sources={sources}/>
+      </div>}
+      {hasResolution && <div className="wb-page" hidden={page!=='resolution'}>
+        <Resolution active={page==='resolution'} photos={[...photos,...real,...(catalog?.board.filter(p=>p.available) ?? [])]}
           sources={sources}/>
       </div>}
       {hasCalc && <div className="wb-page" hidden={page!=='calculator'}>

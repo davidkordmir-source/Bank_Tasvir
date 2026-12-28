@@ -77,6 +77,9 @@ def bundle(output, runtime, wheels, split_map=False):
                     ".data/scripts/" in name or name.startswith("test/")
                 ):
                     continue
+                # DNN only. Do not redistribute video codecs or unrelated cascade models.
+                if name.startswith(("cv2/opencv_videoio_", "cv2/data/haarcascade_")):
+                    continue
                 if not qt_file(name):
                     continue
                 if ".data/" in name:

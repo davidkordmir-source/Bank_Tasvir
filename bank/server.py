@@ -242,6 +242,10 @@ class Handler(BaseHTTPRequestHandler):
                 with self.server.previews.workers:
                     result = coordinates.convert(body)
                 return self.json(result)
+            if path == "/api/resolution":
+                if "paths" in body:
+                    raise ValueError("در مرورگر فقط شناسهٔ تصاویر فعال آرشیو مجاز است.")
+                return self.json(self.server.scanner.resolution.request(body))
             if path == "/api/ortho":
                 if "paths" in body or "dem_path" in body:
                     raise ValueError("در مرورگر فقط تصاویر فعال آرشیو مجازند.")
@@ -528,11 +532,14 @@ class Handler(BaseHTTPRequestHandler):
             return jobs.start(token,rows,body)
         if path in {"/api/coverage", "/api/coverage/cancel", "/api/history", "/api/scene", "/api/changes", "/api/plan"}:
             return self.measure(body,path)
-        if path == "/api/basemap":
+        if path in ("/api/basemap", "/api/basemap/layers"):
             if not self.server.map_config.acquire(blocking=False):
                 raise ValueError("تغییر نقشه در حال انجام است.")
             try:
-                return self.server.basemap.select(body["path"], body.get("bounds"))
+                if path.endswith("/layers"):
+                    return {"layers": self.server.basemap.tile_layers(body["path"])}
+                return self.server.basemap.select(body["path"], body.get("bounds"), body.get("scheme", "auto"),
+                                                  body.get("layer"), body.get("ecw_confirmed", False))
             finally:
                 self.server.map_config.release()
         if path == "/api/basemap/choose":
