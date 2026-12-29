@@ -1,5 +1,16 @@
 # بانک تصویر
 
+> **نسخهٔ جاری / Current version: 1.2.5** — انتشار رسمی.
+>
+> [مرجع نسخه و ثبت دقیق تغییرات](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v1.2.5) · [مشخصات نسخه برای ابزارهای خودکار](CURRENT_VERSION.json)
+>
+> نسخهٔ 1.2.5 آخرین انتشار تأییدشده است؛ main مستندات تاریخی 0.11.0 را دارد.
+
+پیش از هر انتشار تازه، نسخه را در شاخه‌ها، تگ‌ها و Releases بررسی و این بخش را هم‌زمان با `CURRENT_VERSION.json` به‌روزرسانی کنید. نسخه‌ها و شاخه‌های قبلی بدون حذف یا بازنویسی حفظ شوند.
+
+**توجه:** متن زیر مستندات شاخهٔ پیش‌فرض است و ممکن است مربوط به نسخه‌های قدیمی‌تر باشد؛ برای نسخهٔ جاری از مرجع بالا استفاده کنید.
+
+
 ## نسخهٔ دسکتاپ ویندوز x64 • ۰٫۱۱٫۰
 
 [دانلود مستقیم برنامهٔ کامل 7z](https://raw.githubusercontent.com/davidkordmir-source/Bank_Tasvir/refs/heads/downloads/v0.11.0/BankTasvir-v0.11.0-Windows-x64.7z) · [SHA-256](https://raw.githubusercontent.com/davidkordmir-source/Bank_Tasvir/refs/heads/downloads/v0.11.0/BankTasvir-v0.11.0-Windows-x64.7z.sha256) · [مقایسهٔ تصویری ۱:۱ با GDAL و گزارش آزمون](https://github.com/davidkordmir-source/Bank_Tasvir/blob/v0.9.0/docs/desktop/README.md)
