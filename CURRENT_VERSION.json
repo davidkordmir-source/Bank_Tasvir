@@ -1,0 +1,13 @@
+{
+  "project": "بانک تصویر (Bank Tasvir)",
+  "current_version": "1.2.5",
+  "current_branch": "feature/atlas-dream-v1.2.5",
+  "current_commit": "8d934b4cf65a49a06d9361faeeaad89ee3b364f2",
+  "release_documentation": "https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v1.2.5",
+  "github_release_tag": "v1.2.5",
+  "git_tag": "v1.2.5",
+  "release_status": "published",
+  "version_evidence": "نسخهٔ 1.2.5 آخرین انتشار تأییدشده است؛ main مستندات تاریخی 0.11.0 را دارد.",
+  "metadata_updated_utc": "2026-12-29",
+  "maintenance": "Verify branch, tags and released versions before updating this file; update README together. Do not equate packaging branches with source development branches."
+}
