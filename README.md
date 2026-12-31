@@ -1,8 +1,16 @@
 # بانک تصویر
 
-## نسخهٔ ۱٫۲٫۵ برای ویندوز x64 با رابط Atlas Dream
+## نسخهٔ ۱٫۲٫۶ برای ویندوز x64 با انتخاب فایل اصلی
 
-[دانلود مستقیم نصب‌کننده و نسخهٔ قابل‌حمل](https://github.com/davidkordmir-source/Bank_Tasvir/releases/download/v1.2.5/BankTasvir-v1.2.5-Windows-x64.zip) · [مشخصات انتشار و SHA-256](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v1.2.5) · [نسخهٔ ۱٫۲٫۴](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v1.2.4) · [نسخهٔ ۰٫۲۰٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.20.0) · [نسخهٔ ۰٫۱۹٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.19.0) · [نسخهٔ ۰٫۱۸٫۱](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.18.1) · [نسخهٔ ۰٫۱۸٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.18.0) · [نسخهٔ ۰٫۱۷٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.17.0) · [نسخهٔ ۰٫۱۶٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.16.0) · [نسخهٔ ۰٫۱۵٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.15.0) · [نسخهٔ ۰٫۱۴٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.14.0) · [نسخهٔ ۰٫۱۳٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.13.0) · [نسخهٔ ۰٫۱۲٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.12.0)
+[دانلود بستهٔ کامل ویندوز](https://github.com/davidkordmir-source/Bank_Tasvir/releases/download/v1.2.6/BankTasvir-v1.2.6-Windows-x64.zip) · [SHA-256](https://github.com/davidkordmir-source/Bank_Tasvir/releases/download/v1.2.6/BankTasvir-v1.2.6-Windows-x64.zip.sha256) · [سورس کامل](https://github.com/davidkordmir-source/Bank_Tasvir/archive/refs/tags/v1.2.6.zip) · [راهنمای ساخت، معیار انتخاب و آزمون‌ها](docs/archive-1.2.6/README.md)
+
+پس از افزودن پوشه، روی عکس در آرشیو یا گالری دوبار بزنید. نمایشگر قالب واقعی، مسیر، ابعاد و حجم را نشان می‌دهد. وقتی پیش‌نمایش و یک اصل هم‌نام دارای ابعاد بزرگ‌تر و نسبت سازگار هستند، اصل باز می‌شود. اگر چند گزینه وجود دارد، فایل مدنظر را دستی انتخاب کنید.
+
+**سقف احتمالی پیش‌نمایش ۵۰ MB است.** مقدار صفر آن را در همان نمایش خاموش می‌کند. فایل اصلی فشرده حتی اگر از پیش‌نمایش کوچک‌تر باشد قابل مشاهده است. فایل‌ها حذف، جابه‌جا یا ادغام نمی‌شوند. JPEG 2000 با درایور موجود OpenJPEG بررسی می‌شود. خواندن ECW نیازمند درایور فعال و دارای مجوز است و درایور اختصاصی همراه بسته نیست. برای تصاویر بزرگ‌تر از ۲۴ میلیون پیکسل از نمایشگر دسکتاپ استفاده کنید.
+
+### نسخه‌های قبلی
+
+[دانلود نسخهٔ ۱٫۲٫۵](https://github.com/davidkordmir-source/Bank_Tasvir/releases/download/v1.2.5/BankTasvir-v1.2.5-Windows-x64.zip) · [مشخصات انتشار و SHA-256](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v1.2.5) · [نسخهٔ ۱٫۲٫۴](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v1.2.4) · [نسخهٔ ۰٫۲۰٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.20.0) · [نسخهٔ ۰٫۱۹٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.19.0) · [نسخهٔ ۰٫۱۸٫۱](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.18.1) · [نسخهٔ ۰٫۱۸٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.18.0) · [نسخهٔ ۰٫۱۷٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.17.0) · [نسخهٔ ۰٫۱۶٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.16.0) · [نسخهٔ ۰٫۱۵٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.15.0) · [نسخهٔ ۰٫۱۴٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.14.0) · [نسخهٔ ۰٫۱۳٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.13.0) · [نسخهٔ ۰٫۱۲٫۰](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v0.12.0)
 
 بانک تصویر برای جست‌وجوی مکانی، نمایش و تحلیل تصاویر ماهواره‌ای زمین‌مرجع است. پیش از ارتقا، برنامه و نسخهٔ کلاسیک را ببندید و از پوشهٔ محلی `%LOCALAPPDATA%\BankTasvir` نسخهٔ پشتیبان بگیرید. هر بار یکی از دو رابط را اجرا کنید.
 
@@ -10,7 +18,7 @@
 
 [عکس‌های هر سه تم و نتایج آزمون](docs/archive-1.2.5/README.md) · [دسکتاپ](docs/archive-1.2.5/qt-graphite.jpg) · [نقشهٔ مرورگر](docs/archive-1.2.5/web-map.jpg) · [گالری](docs/archive-1.2.5/web-cinema.jpg)
 
-از نوار بالای پنجره **نقشه**، **آرشیو** یا **پروژه‌ها** را انتخاب کنید. در پنجره‌های کوچک، برخی نوشته‌ها جای خود را به آیکون می‌دهند. نام ابزار با مکث روی آن یا جست‌وجو در **فرمان سریع** پیدا می‌شود. در دسکتاپ، دوبار روی یک قاب از نوار عکس‌ها بزنید یا آن را با کلیدهای جهت انتخاب کنید و Enter بزنید. در مرورگر، با «گالری سینمایی» و سپس انتخاب عکس، پیش‌نمایش بزرگ را ببینید. قاب گذار و تغییر تم فقط روی رابط اثر دارند. برای خروج از نمایشگر یا حالت تمرکز، دکمهٔ بازگشت یا `Esc` را بزنید. اگر مرورگر اجازهٔ تمام‌صفحه ندهد، تمرکز در همان محدودهٔ پنجره کار می‌کند.
+از نوار بالای پنجره **نقشه**، **آرشیو** یا **پروژه‌ها** را انتخاب کنید. در پنجره‌های کوچک، برخی نوشته‌ها جای خود را به آیکون می‌دهند. نام ابزار با مکث روی آن یا جست‌وجو در **فرمان سریع** پیدا می‌شود. در دسکتاپ، دوبار روی یک قاب از نوار عکس‌ها بزنید یا آن را با کلیدهای جهت انتخاب کنید و Enter بزنید. در مرورگر، با «گالری سینمایی» و سپس انتخاب عکس، فایل اصلی را در نمایشگر ببینید. قاب گذار و تغییر تم فقط روی رابط اثر دارند. برای خروج از نمایشگر یا حالت تمرکز، دکمهٔ بازگشت یا `Esc` را بزنید. اگر مرورگر اجازهٔ تمام‌صفحه ندهد، تمرکز در همان محدودهٔ پنجره کار می‌کند.
 
 **فرمان سریع** را با `Ctrl+K` باز کنید. مثلاً «پروژه» یا «شناسنامه» را بنویسید، با ↑ و ↓ انتخاب کنید و Enter بزنید. برای تغییر کلیدها، در «ظاهر و حرکت» برگهٔ «میان‌برها» را باز کنید. فرمان را انتخاب کنید و در کادر «ترکیب جدید»، Ctrl یا Alt را با حرف انگلیسی یا عدد بزنید. در دسکتاپ «ثبت ترکیب» را بزنید. برای آزاد کردن کلید یک فرمان، «بدون میان‌بر» را انتخاب کنید. تداخل با فرمان‌های دیگر و برخی ترکیب‌های رزروشده نمایش داده می‌شود. با «بازنشانی همه به پیش‌فرض» و سپس «ذخیرهٔ تنظیمات»، میان‌برهای اولیه برمی‌گردند. «انصراف» تغییرات ذخیره‌نشده را کنار می‌گذارد.
 
@@ -102,7 +110,7 @@
 
 ۱. تمام ZIP را با Extract All در مسیری کوتاه مانند `D:\BT` استخراج کنید. وارد پوشهٔ **BankTasvir** شوید. فایل‌های این پوشه را کنار هم نگه دارید.
 
-۲. برای نصب، **Setup-BankTasvir.exe** را اجرا کنید. نصب‌کننده فقط برای حساب فعلی، بدون دانلود یا درخواست دسترسی مدیر، برنامه را در `%LOCALAPPDATA%\Programs\BankTasvir\1.2.5` قرار می‌دهد. فایل‌های مورد نیاز کنار نصب‌کننده هستند. برای استخراج و نصب، جدا از فایل ZIP و فضای کاتالوگ، حدود ۲ گیگابایت فضای خالی در نظر بگیرید.
+۲. برای نصب، **Setup-BankTasvir.exe** را اجرا کنید. نصب‌کننده فقط برای حساب فعلی، بدون دانلود یا درخواست دسترسی مدیر، برنامه را در `%LOCALAPPDATA%\Programs\BankTasvir\1.2.6` قرار می‌دهد. فایل‌های مورد نیاز کنار نصب‌کننده هستند. برای استخراج و نصب، جدا از فایل ZIP و فضای کاتالوگ، حدود ۲ گیگابایت فضای خالی در نظر بگیرید.
 
 ۳. از روی دسکتاپ یا منوی شروع **Bank Tasvir** را باز کنید. برای اجرای قابل‌حمل مستقیماً **BankTasvir.exe** را باز کنید. هر دو از کاتالوگ محلی و تنظیمات نسخهٔ قبل استفاده می‌کنند. حذف نصب از تنظیمات برنامه‌های ویندوز، کاتالوگ، تصاویر و تنظیمات شخصی را نگه می‌دارد. نسخهٔ قابل‌حمل قبلی مستقل می‌ماند.
 
@@ -501,7 +509,7 @@ python tools/package_windows.py --split-map --installer
 گزینهٔ `--split-map` برای بستهٔ کامل با نقشهٔ ۶۴ مِبی‌بایتی در هر بخش است. برای ساخت نسخهٔ سبک یا قراردادن TIFF یکپارچه این گزینه را حذف کنید. پس از ساخت، ZIP و فایل SHA-256 کنار آن در پوشهٔ `build` قرار می‌گیرند. هش ZIP ضمیمهٔ انتشار را از همان صفحهٔ انتشار بگیرید. فشرده‌سازی و مسیر پوشه‌ها در نسخهٔ GitHub با ساخت محلی متفاوت است. برای بررسی یکپارچگی بستهٔ ساخت محلی در PowerShell، خروجی دستور زیر را با مقدار فایل `.sha256` مقایسه کنید.
 
 ```powershell
-Get-FileHash .\BankTasvir-v1.2.5-Windows-x64.zip -Algorithm SHA256
+Get-FileHash .\BankTasvir-v1.2.6-Windows-x64.zip -Algorithm SHA256
 ```
 
 ## داده‌های محلی

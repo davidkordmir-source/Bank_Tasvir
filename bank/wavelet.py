@@ -122,9 +122,10 @@ def inspect_jp2(stream):
 
 
 @contextmanager
-def open_image(path):
+def open_image(path, *, verified_jp2=False):
     """Expose one validated stream to GDAL, never its siblings or a URI."""
-    suffix = path.suffix.lower()
+    # An archive alias still goes through all inspect_jp2 checks below.
+    suffix = ".jp2" if verified_jp2 else path.suffix.lower()
     jp2 = suffix in JP2_EXTENSIONS
     if not jp2 and suffix!='.ecw':
         raise ValueError(BAD_JP2)

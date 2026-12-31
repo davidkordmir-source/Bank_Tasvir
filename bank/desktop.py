@@ -26,7 +26,8 @@ from .native_gallery import details, fa, key as image_key, tooltip
 from .native_tools import Difference, History
 from .native_ui import Worker, warn
 from .native_view import Photo
-from .native_workspace import IMAGE_FILTER, Workspace, style
+from .native_workspace import IMAGE_FILTER, Workspace, style, file_filter
+from .image_files import ARCHIVE_EXTENSIONS
 from .safety import regular_file
 from .scan import Scanner
 
@@ -480,7 +481,8 @@ class Window(RegionControls, Workspace, QMainWindow):
 
     def direct(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "تصویر اصلی", "", IMAGE_FILTER, options=QFileDialog.DontResolveSymlinks
+            self, "تصویر اصلی", "", file_filter("تصاویر آرشیو", ARCHIVE_EXTENSIONS) + ";;" + IMAGE_FILTER
+            + ";;همهٔ فایل‌ها (*)", options=QFileDialog.DontResolveSymlinks
         )
         if path:
             self.photo(dict(path=path, name=Path(path).name))

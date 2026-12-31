@@ -1014,10 +1014,11 @@ class Workspace(BasemapControls):
                     Path(item["name"]).stem, Qt.ElideMiddle, 144
                 )
             )
-            suffix = Path(item["name"]).suffix.lower()
-            kind = "TIFF" if suffix in TIFF_EXTENSIONS else suffix[1:].upper()
+            # A filename suffix need not describe the actual image format.
+            size = item.get("size")
             self.selected_meta.setText(
-                fa(f"{item['width'] or '—'} × {item['height'] or '—'}") + (f"   ·   {kind}" if kind else "")
+                fa(f"{item['width'] or '—'} × {item['height'] or '—'}") +
+                (f"   ·   {size/1_000_000:.2f} MB" if size is not None else "")
             )
             self.inspect_btn.setText("بازرس تصویر")
             self.inspect_btn.setIcon(icon("ScanSearch", self.theme.on_accent))

@@ -16,7 +16,8 @@ import rasterio
 from . import districts, facets, batch, recovery
 from .catalog import connection, save_images, sources
 from .geo import OPTIONS, image_metadata
-from .safety import IMAGE_EXTENSIONS as EXTENSIONS, directory as check_directory, local_path, regular_file
+from . import image_files
+from .safety import directory as check_directory, local_path, regular_file
 
 BATCH = 128
 INTERVAL = 2.0
@@ -78,7 +79,6 @@ def inventory(root, stop, detail=False):
     """A broken share is not an empty folder. Never infer removals from partial reads."""
     # Record missing-driver diagnostics too. Decoder opt-in is still enforced
     # before any proprietary stream is opened (wavelet.open_image).
-    allowed = EXTENSIONS
     pending = [root]
     files = Inventory()
     warning = ""
@@ -96,14 +96,14 @@ def inventory(root, stop, detail=False):
                             continue
                         if entry.is_dir(follow_symlinks=False):
                             pending.append(entry.path)
-                        elif os.path.splitext(entry.name)[1].lower() in allowed:
+                        elif entry.is_file(follow_symlinks=False) and image_files.candidate(entry.path):
                             # Windows directory listings omit file IDs. Verify them
                             # on occasional deeper passes, not on every SMB listing.
                             info = (os.stat(entry.path, follow_symlinks=False)
                                     if detail and os.name == "nt" else entry.stat(follow_symlinks=False))
                             if stat.S_ISREG(info.st_mode):
                                 files[entry.path] = signature(info)
-                    except OSError as exc:
+                    except (OSError, ValueError) as exc:
                         warning = str(exc)
         except (OSError, ValueError) as exc:
             if directory == root:
@@ -778,10 +778,12 @@ class Scanner:
                     candidate = local_path(path,allow_share=True)
                     if not candidate.is_relative_to(root):
                         continue
-                    actual = signature(regular_file(candidate,allow_share=True,suffixes=EXTENSIONS).stat())
+                    if not image_files.candidate(candidate):
+                        continue
+                    actual = signature(regular_file(candidate,allow_share=True).stat())
                     if actual[:2]!=info[:2] or info[2] and info[2]!=actual[2]:
                         continue
-                meta = image_metadata(path, self.atlas)
+                meta = image_files.metadata(path, self.atlas, image_metadata)
                 current = os.stat(path, follow_symlinks=False)
                 file_date = datetime.fromtimestamp(current.st_mtime).date().isoformat()
             except (OSError, OverflowError, ValueError) as exc:

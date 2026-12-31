@@ -12,7 +12,7 @@ import rasterio
 from rasterio.errors import RasterioError
 from rasterio.windows import Window
 
-from . import catalog, districts, duplicates, facets, safety, wavelet, windows_recycle
+from . import catalog, districts, duplicates, facets, image_files, safety, wavelet, windows_recycle
 
 UNAVAILABLE = "تصویر فعال پیدا نشد. اتصال پوشه و فهرست تصاویر را بررسی کنید."
 UNSAFE = "مسیر یا هویت فایل معتبر نیست. پس از بررسی پوشه دوباره انتخاب کنید."
@@ -90,6 +90,23 @@ def report(row):
         if str(exc)==CHANGED:
             return result("changed","تطابق با فهرست","نسخهٔ فعلی با فهرست یکسان نیست.",CHANGED)
         return result("unsafe_path","اعتبارسنجی","خواندن مسیر ایمن نیست.",UNSAFE)
+
+    # The archive can display pictures that do not belong to the raster tools.
+    try:
+        fmt = image_files.header(path)
+        if fmt and not image_files.legacy(path, fmt):
+            with image_files.picture(row, fmt=fmt) as ds:
+                diagnostics.update(decoder=ds.driver, width=ds.width, height=ds.height,
+                                   bands=ds.count, dtype=ds.dtypes[0])
+                ds.read(1, window=Window(0, 0, 1, 1))
+                diagnostics["sample_pixels"] = 1
+            if _file(row)[1] != signature:
+                return result("changed", "تطابق با فهرست", CHANGED, DENIED)
+            return result("ok", "بررسی تصویر", f"نمونهٔ فایل {fmt} خوانده شد.",
+                          "خواندن نمونه، سلامت تمام فایل را تضمین نمی‌کند.")
+    except (OSError, RasterioError, ValueError, OverflowError, IndexError):
+        return result("unsupported_format", "بررسی تصویر", image_files.BAD_IMAGE,
+                      "از کامل بودن فایل و دسترسی به قالب آن مطمئن شوید.")
 
     decoder = "GTiff" if suffix in safety.TIFF_EXTENSIONS else (
         wavelet.JP2 if suffix in safety.JP2_EXTENSIONS else wavelet.ECW if suffix==".ecw" else None)
@@ -190,7 +207,7 @@ def _execute(scanner, body):
                 raise ValueError("پوشه فعلاً در دسترس نیست. اتصال را بررسی کنید.")
             if action=="reveal":
                 path,_ = _file(row)
-                if path.suffix.lower() not in safety.IMAGE_EXTENSIONS:
+                if not image_files.candidate(path):
                     raise ValueError(UNSAFE)
                 _reveal(path)
                 return {"ok":True}

@@ -3,7 +3,7 @@ import type {ArchiveAction} from './Archive';
 import {version} from '../../package.json';
 import {ReactNode, useEffect, useRef, useState} from 'react';
 import {ArrowUpLeft, Check, Copy, EyeOff, FileText, Folder, FolderMinus, FolderOpen, ImageOff, LocateFixed, MapPin, RefreshCw, Star, X} from 'lucide-react';
-import {api, cloudLabel, faDate, Filters, num, Photo, photoVersion, Scan, size, sprite, Summary} from './model';
+import {api, cloudLabel, faDate, Filters, num, Photo, photoVersion, Scan, sprite, Summary} from './model';
 
 export function Dialog({title, close, children, wide}: {title: string; close: () => void; children: ReactNode; wide?: boolean}) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -52,7 +52,7 @@ export function ImportDialog({scan, roots, close, start, cancel, changed}: {
   }
   const running = scan.phase === 'running';
   return <Dialog title="پوشه‌های آرشیو" close={close}>
-    <p>تغییرات تصاویر TIFF، BigTIFF و JPEG 2000 در پوشهٔ محلی یا اشتراکی و زیرپوشه‌هایش خودکار در آرشیو دیده می‌شود. برای ECW باید درایور محلی دارای مجوز فعال باشد. فایل‌های اصلی در مسیر خود می‌مانند.</p>
+    <p>تغییرات تصاویر JPEG، PNG، WebP، BMP، TIFF، BigTIFF و JPEG 2000 در پوشهٔ محلی یا اشتراکی و زیرپوشه‌هایش خودکار در آرشیو دیده می‌شود. برای ECW باید درایور محلی دارای مجوز فعال باشد. فایل‌های اصلی در مسیر خود می‌مانند.</p>
     {running ?
       <div className="progress">
         <span><RefreshCw size={17} className="spin"/> در حال بررسی {num(scan.scanned)} تصویر</span>
@@ -149,14 +149,60 @@ export function Favorite({photo, toggle}: {photo: Photo; toggle: (p: Photo) => v
   </button>;
 }
 
-export function DetailDialog({photo, offline, windows, toggle, archive, locate, close, origin}: {
+const MB = 1_000_000;
+const decimalMB = new Intl.NumberFormat('fa-IR', {maximumFractionDigits:6});
+const fileSize = (bytes:number) => decimalMB.format(bytes / MB)+' مگابایت (MB)';
+const roleNames = {original:'اصل', preview:'پیش‌نمایش', unknown:'بدون برچسب', conflict:'برچسب‌های ناسازگار'};
+type OriginalFile = {photo:Photo; role:keyof typeof roleNames; format:string; error?:string; version:string};
+type Originals = {reason:string; selected:number|null; files:OriginalFile[]};
+
+function available(file:OriginalFile) {
+  return !file.error && file.role !== 'preview';
+}
+
+function OriginalImage({file}: {file:OriginalFile}) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <span className="original-status" role="alert"><ImageOff/>
+    خواندن فایل اصلی ممکن نشد. دسترسی به فایل را بررسی کنید و برای تصاویر بزرگ از نمایشگر دسکتاپ استفاده کنید.
+  </span>;
+  return <img alt={file.photo.name} src={'/api/original?id='+file.photo.id+'&v='+encodeURIComponent(file.version)}
+    onError={()=>setFailed(true)}/>;
+}
+
+export function DetailDialog({photo:source, offline, windows, toggle, archive, locate, close, origin}: {
   origin?:DOMRect;
   offline: boolean; archive: ArchiveAction;
-  photo: Photo; windows: boolean; toggle: (p: Photo) => void; locate: () => void; close: () => void;
+  photo: Photo; windows: boolean; toggle: (p: Photo) => void; locate: (p:Photo) => void; close: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
-  const demo = photo.sample !== null;
+  const demo = source.sample !== null;
+  const [choices, setChoices] = useState<Originals>();
+  const [loadError, setLoadError] = useState('');
+  const [manual, setManual] = useState<OriginalFile>();
+  const [mb, setMB] = useState(50);
+  const [draftMB, setDraftMB] = useState('50');
+  useEffect(() => {
+    if (demo) return;
+    const controller = new AbortController();
+    api<Originals>('originals?id='+source.id+'&mb='+mb, undefined, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      setChoices(result);
+      setLoadError('');
+    }).catch(e => {
+      if (controller.signal.aborted) return;
+      setChoices(undefined);
+      setLoadError(e.message);
+    });
+    return () => controller.abort();
+  }, [source, offline, demo, mb]);
+
+  // Never silently switch files when a manual choice changes during a rescan.
+  const chosen = choices?.files.find(f => available(f) && (manual
+    ? f.photo.id===manual.photo.id && f.version===manual.version
+    : f.photo.id===choices.selected));
+  const photo = chosen?.photo ?? source;
+  useEffect(()=>{setCopied(false);setError('');}, [photo.id, photo.path]);
   const preview=useRef<HTMLDivElement>(null);
   useEffect(()=>{
     // Trace only the frame. Never rasterise, recolour or animate the source pixels.
@@ -192,8 +238,45 @@ export function DetailDialog({photo, offline, windows, toggle, archive, locate, 
   }
   return <Dialog title={photo.name} wide close={close}>
     <div className="details">
-      <div ref={preview} className="large-preview"><Preview offline={offline} photo={photo} large/><Favorite photo={photo} toggle={toggle}/></div>
+      <div ref={preview} className="large-preview">
+        {demo ? <Preview offline={offline} photo={photo} large/> : chosen
+          ? <OriginalImage key={photo.id+':'+chosen.version} file={chosen}/>
+          : <span className="original-status" role="status">{loadError || (!choices ? 'در حال بررسی فایل‌ها…'
+            : choices.files.some(available) ? 'فایل اصلی را انتخاب کنید.' : 'فایل اصلی در دسترس نیست.')}</span>}
+        {(demo || chosen) && <Favorite photo={photo} toggle={toggle}/>}
+      </div>
       <div className="metadata">
+        {!demo && <div className="original-limit">
+          <h3>انتخاب فایل اصلی</h3>
+          <label>سقف احتمالی پیش‌نمایش (MB)
+            <input name="mb" type="number" dir="ltr" min="0" max="10000" step="1" value={draftMB}
+              onChange={e => {
+                const field = e.currentTarget;
+                setDraftMB(field.value);
+                if (field.value && field.validity.valid) setMB(field.valueAsNumber);
+              }} onBlur={()=>setDraftMB(String(mb))}/>
+          </label>
+          <small>هر MB یک میلیون بایت است. صفر برای خاموش کردن در همین نمایش</small>
+        </div>}
+        {choices && <section className="original-files">
+          <p role="status">{manual ? chosen ? 'انتخاب دستی برای این نمایش' : 'فایل انتخابی تغییر کرده یا در دسترس نیست. دوباره انتخاب کنید.' : choices.reason}</p>
+          <div role="radiogroup" aria-label="فایل اصلی">
+            {choices.files.map(f => <label key={f.photo.id}>
+              <input type="radio" name="original-file" value={f.photo.id} checked={chosen===f}
+                disabled={!available(f)} onChange={()=>setManual(f)}/>
+              <span><bdi>{f.photo.name}</bdi>
+                <small>{roleNames[f.role]} {f.format && <>· <bdi>{f.format}</bdi> </>}
+                  {f.photo.width > 0 && <>· <bdi dir="ltr">{num(f.photo.width)} × {num(f.photo.height)}</bdi> </>}
+                  · {fileSize(f.photo.size)}</small>
+                {mb > 0 && available(f) && f.photo.size <= mb * MB && <small className="small-file">
+                  حجم این فایل در حد آستانه یا کمتر است. اصل فشرده همچنان قابل انتخاب است.
+                </small>}
+                {f.error && <small className="error">{f.error}</small>}
+              </span>
+            </label>)}
+          </div>
+        </section>}
+        {(demo || chosen) && <>
         <h3><MapPin size={19}/>{photo.mappable && [photo.country, photo.region].filter(Boolean).join('، ') || 'بدون موقعیت ثبت‌شده'}</h3>
         <dl>
           {photo.mappable && photo.lat !== null && photo.lon !== null && <>
@@ -213,12 +296,12 @@ export function DetailDialog({photo, offline, windows, toggle, archive, locate, 
             {photo.resolution !== null && <><dt>اندازه تقریبی پیکسل</dt><dd>{num(photo.resolution)} متر</dd></>}
             {!!photo.width && <><dt>ابعاد پیکسلی</dt><dd dir="ltr">{num(photo.width)} × {num(photo.height)}</dd>
               <dt>باند و نوع داده</dt><dd>{num(photo.bands)} • {photo.dtype}</dd></>}
-            <dt>حجم فایل</dt><dd>{size(photo.size)}</dd>
+            <dt>حجم فایل</dt><dd>{fileSize(photo.size)}</dd>
           </>}
         </dl>
         {demo && <p>تصویر و اطلاعات این نمونه برای نمایش امکانات برنامه شبیه‌سازی شده‌اند.</p>}
         {photo.error && <p className="error">{photo.error}</p>}
-        {photo.mappable && <button className="secondary full" onClick={locate}><LocateFixed size={16}/> نمایش روی نقشه</button>}
+        {photo.mappable && <button className="secondary full" onClick={()=>locate(photo)}><LocateFixed size={16}/> نمایش روی نقشه</button>}
         {!demo && <>
           {!photo.mappable && <p>موقعیت معتبر در دسترس نیست. این تصویر روی نقشه یا کره نمایش داده نمی‌شود.</p>}
           <button className="secondary full" onClick={()=>archive({photo,action:'report'})}><FileText size={16}/>گزارش بررسی تصویر</button>
@@ -230,6 +313,7 @@ export function DetailDialog({photo, offline, windows, toggle, archive, locate, 
           </div>
         </>}
         {error && <p className="error">{error}</p>}
+        </>}
       </div>
     </div>
   </Dialog>;
@@ -243,6 +327,8 @@ export function Help({close,keys}: {close: () => void;keys:Record<string,string>
     <p>با «نقشه» و «آرشیو» نمای کار را عوض کنید. «بازگشت» هر دو را کنار هم نشان می‌دهد. «حالت تمرکز» قاب‌های اضافه را تا بازگشت کنار می‌گذارد. برای کارت‌های بزرگ‌تر آیکون «گالری سینمایی» را کنار نمای شبکه‌ای بزنید.</p>
     <h3>افزودن آرشیو</h3>
     <p>از «افزودن پوشه» برای معرفی مسیر محلی یا اشتراکی استفاده کنید. هنگام شروع برنامه و در حین کار، افزودن، حذف و تغییر نام فایل‌ها خودکار در آرشیو منعکس می‌شود. اگر اتصال قطع شود، فهرست قبلی حفظ و اتصال دوباره بررسی می‌شود. آرشیو نمونه مستقل است.</p>
+    <h3>نمایش فایل اصلی</h3>
+    <p>در آرشیو روی تصویر کلیک کنید تا نام، قالب، ابعاد پیکسلی، حجم و دلیل انتخاب فایل را ببینید. اگر انتخاب قطعی نیست، فایل دلخواه را برای همین بار انتخاب کنید. پیش‌نمایش‌ها فقط در گالری دیده می‌شوند.</p>
     <h3>مدیریت تصاویر و پوشه‌ها</h3>
     <p>روی تصویر در گالری یا فهرست راست‌کلیک کنید تا گزارش بررسی را بخوانید، تصویر را پنهان کنید یا در ویندوز، محل آن را باز کنید. «بدون مختصات» برای بررسی تصویرهایی است که مکان معتبر ندارند. این تصاویر روی نقشه یا کره دیده نمی‌شوند.</p>
     <p>برای برگرداندن تصویر، «پنهان‌شده‌ها» را در کتابخانه باز کنید. از مرورگر نمی‌توان فایل اصلی را حذف کرد. برای کنار گذاشتن یک پوشه از فهرست به «افزودن پوشه» بروید. پوشه و فایل‌های آن روی دیسک می‌مانند.</p>

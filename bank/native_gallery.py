@@ -12,6 +12,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QListWidget, QListWidgetItem, QStyle, QStyledItemDelegate
 
 from . import native_pixels as pixels
+from .image_files import picture
 from .geo import DATA
 from .atlas_dream import DESIGN
 from .native_ui import Worker, image
@@ -69,7 +70,7 @@ def readable(row):
 
 
 def preview(row, stop):
-    with pixels.source(row["path"], row["mtime"]) as ds:
+    with picture(row, sidecars=True) as ds:
         bands = pixels.display_bands(ds)
         step = max(1, (max(ds.width, ds.height) + pixels.TILE - 1) // pixels.TILE)
         # Skip costly sparse decodes on giant rasters without useful pyramids.

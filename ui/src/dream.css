@@ -137,6 +137,19 @@ kbd {color:var(--soft);background:var(--panel);border-color:var(--edge)}
 dialog.wide:has(.details) {width:min(95vw,1320px)}
 .large-preview {min-height:min(65vh,700px);border-radius:var(--radius);border:1px solid var(--edge)}
 .large-preview :is(img,.example) {max-width:100%;max-height:73vh}
+.original-status {display:grid;justify-items:center;gap:12px;color:var(--ink);padding:20px;text-align:center}
+.original-files {border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:14px}
+.original-limit h3,.original-files p {margin:0 0 6px}
+.original-limit label {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.original-limit input[type=number] {width:104px;height:34px;margin:0}
+.original-limit small {display:block;color:var(--soft);margin-bottom:10px}
+.original-files .small-file {color:var(--mint)}
+.original-files [role=radiogroup] {max-height:28vh;overflow:auto}
+.original-files label {display:flex;align-items:center;gap:10px;margin:4px 0;padding:8px;border-radius:8px;overflow-wrap:anywhere}
+.original-files label:has(:enabled) {cursor:pointer}
+.original-files label:has(:checked) {background:var(--tint)}
+.original-files input[type=radio] {flex:none;width:18px;height:18px;margin:0;padding:0;accent-color:var(--mint)}
+.original-files small {display:block;color:var(--soft);margin-top:3px}
 .dream-transition {
   position:fixed;pointer-events:none;z-index:10;transform-origin:top left;
   border:2px solid var(--mint);border-radius:var(--radius);box-shadow:0 0 0 5px var(--ring)

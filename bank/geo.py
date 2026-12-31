@@ -22,6 +22,7 @@ from rasterio.warp import transform
 
 from .analysis import outline
 from .quality import assess
+from .image_files import picture
 from .safety import OPTIONS, open_raster, regular_file, directory as check_directory, local_output
 
 DATA = Path(__file__).parent / "data"
@@ -207,9 +208,9 @@ def read_pixels(ds, width, height, window=None):
     return values, valid
 
 
-def render(path, size):
+def render(path, size, *, archive_row=None):
     """Request a decimated GDAL read, using internal overviews when available."""
-    with open_raster(path) as ds:
+    with (picture(archive_row) if archive_row else open_raster(path)) as ds:
         ratio = min(1.0, size / max(ds.width, ds.height))
         width, height = max(1, round(ds.width * ratio)), max(1, round(ds.height * ratio))
         values, _ = read_pixels(ds, width, height)
@@ -248,7 +249,7 @@ class Previews:
             path = regular_file(row["path"], allow_share=True)
             if path.stat().st_mtime_ns != row["mtime"]:
                 raise ValueError(FILE_CHANGED)
-            data = render(path, 1600 if large else 480)
+            data = render(path, 1600 if large else 480, archive_row=row)
             if not large:
                 save_preview(cache, data, version)
             return data

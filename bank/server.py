@@ -16,7 +16,7 @@ from urllib.parse import parse_qsl, urlsplit
 import shapely
 from rasterio.errors import RasterioError
 
-from . import analysis, archive_index, catalog, coverage, studio, districts, facets, observations, planet, quality, shapes
+from . import originals, analysis, archive_index, catalog, coverage, studio, districts, facets, observations, planet, quality, shapes
 from .basemap import Basemap, FORMATS
 from .safety import regular_file
 from .change_jobs import ChangeJobs
@@ -410,6 +410,17 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(catalog.markers(db, params))
                 if path == "/api/export":
                     return self.export(db, params)
+                if path in {"/api/originals", "/api/original"}:
+                    row = get_image(db, int(params["id"]))
+                    if row["sample"] is not None:
+                        return self.send_error(404)
+                    with self.server.previews.workers:
+                        if path == "/api/original":
+                            return self.send(originals.browser_image(row, params["v"]), "image/png")
+                        files = originals.choices(db, row, web=True)
+                        for entry in files:
+                            archive_index.decorate(db, entry["photo"])
+                        return self.json(originals.decide(files, int(params.get("mb", originals.DEFAULT_MB))))
                 if path in {"/api/item", "/api/preview"}:
                     row = get_image(db, params["id"])
                     if path == "/api/item":

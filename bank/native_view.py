@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import native_pixels as px
+from . import catalog, originals, image_files
 from .native_ui import Worker, image, button, bar, warn
 
 
@@ -31,17 +32,19 @@ class CanvasEvents:
         self.view.zoom(2 ** (e.angleDelta().y() / 360), e.position())
 
     def mousePressEvent(self, e):
+        if not self.view.info:
+            return
         self.start = e.position()
         self.origin = self.view.center
 
     def mouseMoveEvent(self, e):
-        if e.buttons() & Qt.LeftButton:
+        if self.view.info and hasattr(self, "start") and e.buttons() & Qt.LeftButton:
             delta = (e.position() - self.start) * self.devicePixelRatioF() / self.view.scale
             self.view.center = self.origin[0] - delta.x(), self.origin[1] - delta.y()
             self.view.refresh()
 
     def mouseReleaseEvent(self, e):
-        if (e.position() - self.start).manhattanLength() < 3:
+        if self.view.info and hasattr(self, "start") and (e.position() - self.start).manhattanLength() < 3:
             self.view.inspect(e.position())
 
 
@@ -98,6 +101,27 @@ class Photo(QDialog):
         self.back_btn = button("بازگشت   Esc", self.reject)
         self.back_btn.setAccessibleName("بازگشت از نمایشگر")
         bar(self.layout_box, self.details, self.back_btn).setStretch(0,1)
+        self.files = []
+        self.file_choice = QComboBox()
+        self.file_choice.setMinimumWidth(180)
+        self.file_choice.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.file_choice.setPlaceholderText("فایل اصلی را انتخاب کنید")
+        self.file_choice.setAccessibleName("انتخاب فایل اصلی")
+        self.file_choice.activated.connect(self.choose_file)
+        self.threshold = QSpinBox()
+        self.threshold.setRange(0, 10000)
+        self.threshold.setValue(originals.DEFAULT_MB)
+        self.threshold.setSuffix(" MB")
+        self.threshold.setSpecialValueText("خاموش")
+        self.threshold.setAccessibleName("سقف احتمالی حجم پیش‌نمایش")
+        self.threshold.setToolTip("هر MB یک میلیون بایت است. صفر یعنی خاموش. فایل کوچک هم می‌تواند اصل باشد.")
+        self.threshold.valueChanged.connect(self.list_choices)
+        bar(self.layout_box, self.file_choice, QLabel("سقف احتمالی پیش‌نمایش"), self.threshold).setStretch(0, 1)
+        self.reason = QLabel()
+        self.reason.setTextFormat(Qt.PlainText)
+        self.reason.setWordWrap(True)
+        self.reason.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.layout_box.addWidget(self.reason)
         self.controls = QWidget()
         self.layout_box.addWidget(self.controls)
         self.controls.setEnabled(False)
@@ -144,6 +168,88 @@ class Photo(QDialog):
         self.values.setWordWrap(True)
         self.layout_box.addWidget(self.values)
         self.finished.connect(self.shutdown)
+        self.database = getattr(parent, "db", None) if row.get("id") else None
+        self.reader.start(self.find_files, self.found_files, self.fail)
+
+    def find_files(self, stop, send):
+        if self.database:
+            with catalog.connection(self.database) as db:
+                files = originals.choices(db, self.row)
+        else:
+            # A direct file picker grants access only to the chosen path.
+            row = dict(self.row)
+            stat = image_files.checked(row).stat()
+            row.setdefault("id", 0)
+            row.setdefault("size", stat.st_size)
+            row.setdefault("mtime", stat.st_mtime_ns)
+            row.setdefault("file_key", f"{stat.st_dev}:{stat.st_ino}" if stat.st_ino else "")
+            files = originals.choices(None, row)
+        send(files)
+
+    def found_files(self, files):
+        self.files = files
+        self.selected_id = None
+        self.manual = False
+        self.list_choices()
+        if self.file_choice.currentIndex() >= 0:
+            self.choose_file(self.file_choice.currentIndex(), manual=False)
+        else:
+            self.details.setText(self.row["name"])
+            self.values.setText("برای نمایش، یک فایل اصلی خوانا انتخاب کنید.")
+
+    def list_choices(self):
+        if not self.files:
+            return
+        mb = self.threshold.value()
+        result = originals.decide(self.files, mb)
+        self.files = result["files"]
+        self.recommendation = result["reason"]
+        self.file_choice.clear()
+        roles = {"original": "اصل", "preview": "پیش‌نمایش", "unknown": "بدون برچسب", "conflict": "برچسب ناسازگار"}
+        selected = self.selected_id if self.manual else result["selected"]
+        current = -1
+        for index, entry in enumerate(self.files):
+            item = entry["photo"]
+            size = item["size"] / originals.MB
+            label = (f'{item["name"]} • {entry["format"]} • {roles[entry["role"]]} • '
+                     f'{item.get("width") or "—"} × {item.get("height") or "—"} • {size:.6f} MB')
+            if mb and size <= mb:
+                label += " • در بازهٔ پیش‌نمایش"
+            if entry.get("error"):
+                label += " • " + entry["error"]
+            self.file_choice.addItem(label, item["id"])
+            option = self.file_choice.model().item(index)
+            option.setEnabled(not entry.get("error") and entry["role"] != "preview")
+            if selected == item["id"] and option.isEnabled():
+                current = index
+        self.file_choice.setCurrentIndex(current)
+        self.explain(current)
+
+    def explain(self, index):
+        reason = "انتخاب دستی برای این نمایش" if self.manual else self.recommendation
+        if index >= 0:
+            item = self.files[index]["photo"]
+            reason += "  •  " + item["path"]
+        self.reason.setText(reason)
+
+    def choose_file(self, index, manual=True):
+        if index < 0:
+            return
+        entry = self.files[index]
+        if entry.get("error") or entry["role"] == "preview":
+            return
+        self.cancel()
+        self.info = None
+        self.cache.clear()
+        self.canvas.update()
+        self.controls.setEnabled(False)
+        self.details.setText("در حال خواندن فایل اصلی…")
+        self.values.setText("برای جابه‌جایی تصویر بکشید")
+        self.row = entry["photo"]
+        self.selected_id = self.row["id"]
+        self.manual = manual
+        self.explain(index)
+        self.setWindowTitle(self.row["name"] + "  |  بانک تصویر")
         self.reader.start(self.open_source, self.ready, self.fail)
 
     def showEvent(self, event):
@@ -165,7 +271,7 @@ class Photo(QDialog):
             send(px.metadata(ds))
 
     def source(self):
-        return px.source(self.row["path"], self.row.get("mtime"))
+        return image_files.picture(self.row, sidecars=True)
 
     def fail(self, error):
         if not self.info:

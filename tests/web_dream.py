@@ -1,5 +1,6 @@
 """Atlas Dream in offline Chromium, through main.py and a real second local port."""
 import hashlib
+import re
 from pathlib import Path
 import shutil
 import sys
@@ -152,7 +153,7 @@ def check(browser, base, capture=None):
         large=page.locator(".large-preview img")
         expect(large).to_be_visible()
         large.evaluate("x=>x.decode()")
-        expect(large).to_have_attribute("src",src+"&large=1")
+        expect(large).to_have_attribute("src", re.compile(re.escape(src.split("&")[0].replace("/preview?", "/original?")) + r"&v=[a-f0-9]{64}$"))
         assert large.evaluate("x=>getComputedStyle(x).filter==='none' && getComputedStyle(x).objectFit==='contain'")
         page.wait_for_timeout(210)
         assert page.evaluate("window.traces")==[185]

@@ -635,11 +635,11 @@ function App() {
     {dialog === 'gaps'  && <GapDialog query={query} close={() => setDialog('')}/>}
     {dialog === 'compare' && <CompareDialog key={pairVersion} pair={pair} close={() => setDialog('')}/>}
     {dialog === 'help' && <Help keys={keys} close={() => setDialog('')}/>}
-    {detail && <DetailDialog origin={origin} photo={detail} offline={offline(detail)} windows={!!scan?.windows} toggle={toggle}
+    {detail && <DetailDialog key={detail.id} origin={origin} photo={detail} offline={offline(detail)} windows={!!scan?.windows} toggle={toggle}
       archive={setArchive} close={() => {setDetail(null);setOrigin(undefined);}}
-      locate={() => {
+      locate={photo => {
         if (hiddenReview) update(initial);
-        setDialog('');setOrigin(undefined);setFocus({...detail});setHiddenMap(false);setDetail(null);
+        setDialog('');setOrigin(undefined);setFocus({...photo});setHiddenMap(false);setDetail(null);
       }}/>}
     {archive && <ArchiveDialog request={archive} windows={!!scan?.windows} close={()=>setArchive(undefined)}
       changed={archiveChanged}/>}
