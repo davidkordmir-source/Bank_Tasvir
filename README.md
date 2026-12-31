@@ -1,10 +1,14 @@
 # بانک تصویر
 
-> **نسخهٔ جاری / Current version: 1.2.5** — انتشار رسمی.
+> **نسخهٔ جاری / Current version 1.2.6**
 >
-> [مرجع نسخه و ثبت دقیق تغییرات](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v1.2.5) · [مشخصات نسخه برای ابزارهای خودکار](CURRENT_VERSION.json)
+> [دانلود مستقیم بستهٔ کامل ویندوز x64](https://github.com/davidkordmir-source/Bank_Tasvir/releases/download/v1.2.6/BankTasvir-v1.2.6-Windows-x64.zip) · [SHA-256](https://github.com/davidkordmir-source/Bank_Tasvir/releases/download/v1.2.6/BankTasvir-v1.2.6-Windows-x64.zip.sha256) · [سورس کامل](https://github.com/davidkordmir-source/Bank_Tasvir/archive/e71795d9d7cc9e6642250def2f80da19ea240df3.zip) · [راهنمای ساخت و آزمون](https://github.com/davidkordmir-source/Bank_Tasvir/blob/e71795d9d7cc9e6642250def2f80da19ea240df3/docs/archive-1.2.6/README.md)
 >
-> نسخهٔ 1.2.5 آخرین انتشار تأییدشده است؛ main مستندات تاریخی 0.11.0 را دارد.
+> [مشخصات انتشار](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v1.2.6) · [ثبت دقیق تغییرات](https://github.com/davidkordmir-source/Bank_Tasvir/commit/e71795d9d7cc9e6642250def2f80da19ea240df3) · [گزارش آزمون ویندوز](https://github.com/davidkordmir-source/Bank_Tasvir/actions/runs/52942215239) · [مشخصات نسخه برای ابزارهای خودکار](CURRENT_VERSION.json)
+>
+> نسخهٔ 1.2.6 از شاخهٔ مستقل سورس منتشر شده است. کد اجرایی روی main هنوز مربوط به 0.11.0 است.
+
+در آرشیو، پیش‌نمایش و اصل با نام پایه، برچسب فایل و ابعاد واقعی بررسی می‌شوند. سقف پیشنهادی ۵۰ MB قابل تنظیم است و فایل فشردهٔ کوچک را حذف نمی‌کند. اگر چند گزینه محتمل باشد، فایل را دستی انتخاب کنید. JPEG 2000 با OpenJPEG خوانده می‌شود. ECW به درایور محلی فعال و دارای مجوز نیاز دارد. [انتشار پیشین ۱٫۲٫۵](https://github.com/davidkordmir-source/Bank_Tasvir/releases/tag/v1.2.5) در دسترس است.
 
 پیش از هر انتشار تازه، نسخه را در شاخه‌ها، تگ‌ها و Releases بررسی و این بخش را هم‌زمان با `CURRENT_VERSION.json` به‌روزرسانی کنید. نسخه‌ها و شاخه‌های قبلی بدون حذف یا بازنویسی حفظ شوند.
 
